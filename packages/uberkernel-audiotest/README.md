@@ -156,5 +156,16 @@ kernel's own config.
 - The tester period ends with no grain on any device, and no new audio problems.
 - Decide how the OTA carries it: the kernel file in `/boot` directly, the way `bake.py` bakes
   UberKernel. The OTA has never shipped a kernel, so rehearse it on a test device first.
-- On devices that already have this package, the OTA's kernel replaces this one. The prerm
-  then sees a kernel that isn't its own and leaves it alone.
+- **Testers who remove the package after the OTA.** The prerm restores its backup whenever
+  `/boot` holds a kernel with this package's md5. If the OTA ships a byte-identical kernel, a
+  later removal would put the old UberKernel back over the OTA's kernel. So the OTA must do one
+  of these:
+  - delete `/var/palm/org.webosarchive.kernels.uberkernel-tpce-audiotest/`, so the prerm finds
+    no backup and keeps the kernel (preferred: one line, and the build can be reused);
+  - or ship a separate build with a different md5.
+- If the OTA's kernel differs from this one, the prerm sees a kernel that isn't its own and
+  leaves it alone.
+- A stock webOS 3.0.5 TouchPad running WebOS Internals' UberKernel 3.0.5-93 has the same
+  kernel file CE bakes, so the postinst would accept it. The feed's webOS-version minimum keeps
+  Preware from offering the package there; only a WOSQI or `ipkg` install reaches that case.
+  The kernel base is the same, so it would work there.
