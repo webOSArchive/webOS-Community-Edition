@@ -1,14 +1,18 @@
 From: webOS Archive
-Subject: [PATCH] ASoC: msm8x60: stop the WM8994 FLLs when the snddev closes
+Subject: [PATCH] ASoC: msm8x60: lock the WM8994 FLLs only while BCLK runs
 
-The WM8994 FLLs use the MSM I2S bit clock as reference, and snddev_icodec
-stops it on every close. The FLL was locked once per boot and left enabled
-across those gaps; occasionally it came back mislocked and all audio turned
-grainy until audiod restarted. Stop the FLL before close so every open
-locks it afresh with the bit clock running.
+The WM8994 FLLs use the MSM I2S bit clock (BCLK) as reference, and
+snddev_icodec stops it on every snddev close. Stock code locked each FLL
+once per boot and left it enabled across those gaps; on resume the codec
+registers (FLL enabled) were restored, and resume_post configured the FLL,
+all before the snddev reopened and BCLK started. Now and then the FLL came
+back mislocked and all audio turned grainy until audiod restarted.
+
+Stop the FLL before the snddev closes, and on resume reopen the snddev
+first so the FLL is locked only once BCLK is running.
 
 diff --git a/sound/soc/msm/msm8x60.c b/sound/soc/msm/msm8x60.c
-index 504591e2..0409fe9d 100644
+index 504591e2..de3788dd 100644
 --- a/sound/soc/msm/msm8x60.c
 +++ b/sound/soc/msm/msm8x60.c
 @@ -349,6 +349,53 @@ static int msm_device_info(struct snd_kcontrol *kcontrol,
@@ -104,3 +108,46 @@ index 504591e2..0409fe9d 100644
  				return rc;
  			} else {
  				dev_info->opened = 0;
+@@ -1454,16 +1513,34 @@ static struct snd_soc_dai_link msm_dai[] = {
+ },
+ };
+ 
+-static int msm_soc_card_resume_post(struct platform_device *pdev)
++/*
++ * webOS CE: a snddev still open after resume has BCLK running, but the codec
++ * was powered down and its registers restored from cache: lock its FLL afresh.
++ */
++static void msm_wm_resume_relock(struct snd_ctl_elem_value *dev)
+ {
+-	struct msm_snddev_info dev_info;
++	struct msm_snddev_info *dev_info;
+ 
+-	dev_info.capability = SNDDEV_CAP_RX;
+-	dev_info.channel_mode = WM_CHANNELS;
+-	dev_info.sample_rate = WM_FS;
+-	configure_wm_hw(&dev_info);
+-	dev_info.capability = SNDDEV_CAP_TX;
+-	configure_wm_hw(&dev_info);
++	dev_info = audio_dev_ctrl_find_dev(dev->id.numid - device_index);
++	if (IS_ERR(dev_info) || !dev_info->opened)
++		return;
++	unconfigure_wm_hw(dev_info);
++	if (configure_wm_hw(dev_info))
++		pr_err("%s: Could not configure wolfson hw properly!", __func__);
++}
++
++static int msm_soc_card_resume_post(struct platform_device *pdev)
++{
++	/*
++	 * webOS CE: the stock code called configure_wm_hw() here first, which
++	 * enabled the FLLs while the snddevs (and so BCLK, their reference)
++	 * were still closed: the FLL then saw its reference start under it on
++	 * every wake. Reopen the snddevs instead and let msm_device_put() lock
++	 * the FLL after dev_ops.open() has started BCLK. (The stock calls also
++	 * passed an uninitialised copp_id.)
++	 */
++	msm_wm_resume_relock(&rx_dev);
++	msm_wm_resume_relock(&tx_dev);
+ 	msm_device_put(NULL, &rx_dev);
+ 	msm_device_put(NULL, &tx_dev);
+ 	msleep(100);

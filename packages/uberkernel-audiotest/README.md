@@ -29,8 +29,16 @@ a TouchPad.
 
 Checked here:
 - The only `dev_ops.close` caller on 8x60 is `msm_device_put()`, and BCLK is only switched in
-  `snddev_icodec` open/close. There's no suspend path of its own, so every BCLK gap goes
-  through the patched function.
+  `snddev_icodec` open/close, so every BCLK gap goes through the patched function.
+- **Sleep/wake is the main trigger, and the report missed it.** audiod closes the speaker before
+  every suspend. The TouchPad suspends and wakes every few seconds while "asleep". The codec's
+  LDOs are powered down in suspend, and on every wake:
+  - `wm8994_resume` restored all registers from cache (FLL1_ENA=1);
+  - Palm's `msm_soc_card_resume_post()` called `configure_wm_hw()`;
+  - both happened before the snddev reopened and BCLK started.
+  So on every wake the FLL was enabled first and its reference appeared under it afterwards.
+- Headphone plug/unplug does **not** close the snddev: routing changes inside the codec, on the
+  same BCLK and FLL. Bluetooth A2DP doesn't use the codec at all.
 
 ## The fix
 
@@ -41,6 +49,10 @@ Checked here:
   then programs the FLL from scratch, after BCLK is running again.
 - The community report counted open devices per direction. This patch doesn't:
   `snddev_icodec` allows one open device per direction (`-EBUSY` otherwise).
+- On wake, `msm_soc_card_resume_post()` no longer locks the FLLs before the reopen:
+  - it reopens the snddevs first, so `msm_device_put()` locks them after BCLK starts;
+  - a snddev that is still open is locked again (BCLK is running);
+  - the stock calls also passed an uninitialised `copp_id`.
 - If the close fails, the FLL is locked again at once. A failed FLL setup no longer leaves a
   stale cached rate.
 - The kernel shows up in `/proc/version` as `(v3.0.5-93-wm8994fll@org.webosarchive.kernels)`.
@@ -83,7 +95,17 @@ kernel's own config.
   12.288027 MHz, the same as a healthy stock device.
 - Removal restored `f120c02c…` exactly and deleted the backup. Reinstall worked, and a second
   postinst run does nothing.
-- **Not yet checked by ear:** the listening tests below.
+- Listening tests 1–7 (below), by ear:
+  - speaker, headphones switched mid-song, sounds mixed over music, 8 min of video with good
+    lip sync, mic recording played back, three 5+ min sleeps (on build #3, after the resume
+    fix): all good;
+  - Bluetooth: silent on the first connect, fine on the second. The snddev and codec were
+    untouched during both, and the logs point at the Bluetooth stack (iPhone-style HFP
+    commands), so not this kernel.
+- Build #2 had no resume fix: every wake logged "already configured", because resume_post had
+  locked the FLL before BCLK started. Build #3, 3 sleeps: 32 wakes, 31 FLL stops, 0 "already
+  configured", 0 errors. Each wake reopens the snddev, then locks the FLL.
+- Update path checked: the old prerm restores UberKernel, then the new postinst installs.
 
 ## Test plan
 
