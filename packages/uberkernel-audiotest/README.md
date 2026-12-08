@@ -138,7 +138,7 @@ kernel's own config.
   - whether the grain appeared;
   - any new audio problem: no sound, clicks, a delay before sound starts, the mic not working,
     Bluetooth problems.
-- **If the grain does appear,** don't restart audio or the device first. If you can, capture:
+- **If the grain does appear,** follow [Docs/audio-fix-reporting.md](../../Docs/audio-fix-reporting.md) (what to capture, and how). In short, before restarting audio:
 
   ```sh
   cat /proc/version /proc/uptime

@@ -57,6 +57,7 @@ and [build/full-ce/README.md](../build/full-ce/README.md).
 
 | Doc | What it covers |
 |-----|----------------|
+| **[audio-fix-reporting.md](audio-fix-reporting.md)** | For testers of the audio test kernel (grainy-audio fix): what to report each week, and how to capture logs if the grain comes back. |
 | **[4G-TOUCHPAD.md](4G-TOUCHPAD.md)** | The one place CE behaves differently when a cellular radio is present (the PmWanDaemon gate), and how it held up on the AT&T builds. |
 | **[AUTOCORRECT-RANKING-HANDOFF.md](AUTOCORRECT-RANKING-HANDOFF.md)** | Hand-off on candidate ranking in CE's SmartKey auto-correct engine (`packages/smartkey`); overtaken by a later commit. |
 | **[EMAIL-MODERNIZATION-PLAN.md](EMAIL-MODERNIZATION-PLAN.md)** | The 3.2.0 mail plan: Microsoft 365 over ActiveSync and Gmail/Outlook.com over IMAP/SMTP with OAuth, on Palm's unchanged mail binaries. |
