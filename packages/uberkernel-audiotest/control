@@ -1,0 +1,8 @@
+Package: org.webosarchive.kernels.uberkernel-tpce-audiotest
+Version: @VERSION@
+Section: Kernels
+Priority: optional
+Architecture: armv7
+Maintainer: webOS Archive <webmaster@webosarchive.org>
+Description: UberKernel (TouchPad CE) Audio Test
+Source: { "Type":"Kernel", "Feed":"WOSA Modernize", "Category":"Kernels", "LastUpdated":"@EPOCH@", "Title":"UberKernel (TouchPad CE) Audio Test", "FullDescription":"A test kernel for the grainy-audio bug, where all sound on the TouchPad turns distorted until the audio service restarts.<br><br>This is UberKernel 3.0.5-93, the kernel webOS CE ships, with one change: the audio chip's clock is re-locked every time the speaker or headphones are switched on, instead of once per boot.<br><br>For the HP TouchPad on webOS CE only. It installs only over CE's own UberKernel and puts it back on removal. A restart is needed after install, update and removal.<br><br>Source: UberKernel tag uber-3.0.5-93 (github.com/rwhitby/webos-uber-kernel) plus the patch in the webOS CE Doctor repository (packages/uberkernel-audiotest/kernel).", "License":"GPL v2", "PostInstallFlags":"RestartDevice", "PostUpdateFlags":"RestartDevice", "PostRemoveFlags":"RestartDevice" }

@@ -1,0 +1,106 @@
+From: webOS Archive
+Subject: [PATCH] ASoC: msm8x60: stop the WM8994 FLLs when the snddev closes
+
+The WM8994 FLLs use the MSM I2S bit clock as reference, and snddev_icodec
+stops it on every close. The FLL was locked once per boot and left enabled
+across those gaps; occasionally it came back mislocked and all audio turned
+grainy until audiod restarted. Stop the FLL before close so every open
+locks it afresh with the bit clock running.
+
+diff --git a/sound/soc/msm/msm8x60.c b/sound/soc/msm/msm8x60.c
+index 504591e2..0409fe9d 100644
+--- a/sound/soc/msm/msm8x60.c
++++ b/sound/soc/msm/msm8x60.c
+@@ -349,6 +349,53 @@ static int msm_device_info(struct snd_kcontrol *kcontrol,
+ }
+ 
+ #if defined(CONFIG_MFD_WM8994)
++/*
++ * BCLK rate each WM8994 FLL is locked to; 0 = FLL stopped, so the next
++ * configure_wm_hw() programs it from scratch.
++ */
++static int bclk_rate_tx = 0, bclk_rate_rx = 0;
++
++/*
++ * webOS CE: the WM8994 FLLs take the MSM I2S bit clock (BCLK) as their
++ * reference, and snddev_icodec stops BCLK whenever the snddev closes.
++ * Stock code locked each FLL once per boot and left it enabled across
++ * every one of those gaps; now and then it came back mislocked, the DAC
++ * was clocked wrong and all audio turned grainy until audiod restarted.
++ * Stop the FLL before the device (and BCLK) goes away, so the next open
++ * locks it afresh once BCLK is running again.
++ *
++ * snddev_icodec allows one open device per direction (-EBUSY otherwise),
++ * so a close here always ends that direction's use of the FLL.
++ */
++static void unconfigure_wm_hw(struct msm_snddev_info *dev_info)
++{
++	struct snd_soc_dai *codec_dai;
++	int fll, rc;
++
++	if (dev_info->copp_id != PRIMARY_I2S_RX && dev_info->copp_id != PRIMARY_I2S_TX)
++		return;
++
++	if (dev_info->capability & SNDDEV_CAP_RX) {
++		if (!bclk_rate_rx)
++			return;
++		codec_dai = &wm8994_dai[0];
++		fll = WM8994_FLL1;
++		bclk_rate_rx = 0;
++	} else {
++		if (!bclk_rate_tx)
++			return;
++		codec_dai = &wm8994_dai[1];
++		fll = WM8994_FLL2;
++		bclk_rate_tx = 0;
++	}
++
++	rc = snd_soc_dai_set_pll(codec_dai, fll, 0, 0, 0);
++	if (rc < 0)
++		pr_err("%s: failed to stop FLL%d: %d\n", __func__, fll, rc);
++	else
++		pr_info("%s: FLL%d stopped\n", __func__, fll);
++}
++
+ static int configure_wm_hw(struct msm_snddev_info *dev_info)
+ {
+ 	int rc = 0;
+@@ -362,7 +409,6 @@ static int configure_wm_hw(struct msm_snddev_info *dev_info)
+ 		int fll = 0, fll_sysclk = 0, fll_rate = 0;
+ 		int aifclk = 0;
+ 		int bclk_rate = 0;
+-		static int bclk_rate_tx = 0, bclk_rate_rx = 0;
+ 
+ 		if (dev_info->capability & SNDDEV_CAP_RX) {
+ 			codec_dai = &wm8994_dai[0];
+@@ -414,6 +460,11 @@ static int configure_wm_hw(struct msm_snddev_info *dev_info)
+ 		rc = snd_soc_dai_set_pll(codec_dai, fll, WM8994_FLL_SRC_BCLK, bclk_rate, fll_rate);
+ 		if (rc < 0) {
+ 			pr_err("Failed to set DAI FLL to rate %d: ret %d\n", WM_FLL_MULT * bclk_rate, rc);
++			/* not locked: let the next open try again */
++			if (dev_info->capability & SNDDEV_CAP_RX)
++				bclk_rate_rx = 0;
++			else
++				bclk_rate_tx = 0;
+ 			return rc;
+ 		}
+ 
+@@ -531,10 +582,18 @@ static int msm_device_put(struct snd_kcontrol *kcontrol,
+ 			broadcast_event(AUDDEV_EVT_REL_PENDING,
+ 						route_cfg.dev_id,
+ 						SESSION_IGNORE);
++#if defined(CONFIG_MFD_WM8994)
++			unconfigure_wm_hw(dev_info);
++#endif
+ 			rc = dev_info->dev_ops.close(dev_info);
+ 			if (rc < 0) {
+ 				pr_err("%s:Snd device failed close!\n",
+ 					__func__);
++#if defined(CONFIG_MFD_WM8994)
++				/* still open, BCLK still running: relock */
++				if (configure_wm_hw(dev_info))
++					pr_err("%s: Could not configure wolfson hw properly!", __func__);
++#endif
+ 				return rc;
+ 			} else {
+ 				dev_info->opened = 0;

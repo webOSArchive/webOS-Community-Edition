@@ -1,0 +1,35 @@
+#!/bin/sh
+# UberKernel (TouchPad CE) Audio Test: removal. Puts CE's UberKernel 3.0.5-93 back, but only if
+# /boot still holds this package's kernel (an OTA or Doctor may have replaced it since; then it
+# is left alone). File operations only: Preware runs this synchronously inside LunaSysMgr.
+
+PID=org.webosarchive.kernels.uberkernel-tpce-audiotest
+KIMG=/boot/uImage-2.6.35-palm-tenderloin
+UBER_MD5=@UBER_MD5@
+NEW_MD5=@NEW_MD5@
+BAK=/var/palm/$PID/uImage-uber-3.0.5-93
+LOG=/var/log/$PID.log
+log() { echo "$(date 2>/dev/null) prerm: $*" >> "$LOG" 2>/dev/null; }
+md5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+cur=$(md5 "$KIMG")
+if [ "$cur" != "$NEW_MD5" ]; then
+    log "the installed kernel is not the test kernel; left as it is"
+    rm -rf "/var/palm/$PID"
+    exit 0
+fi
+if [ "$(md5 "$BAK")" != "$UBER_MD5" ]; then
+    # never leave the device without a kernel: keep the test kernel and the package removable
+    log "ERROR: backup missing or damaged; the test kernel stays installed"
+    exit 0
+fi
+mount -o remount,rw /boot || { log "ERROR: /boot not writable; test kernel stays"; exit 0; }
+T=$KIMG.audiotest-orig
+if cp -f "$BAK" "$T" && sync && [ "$(md5 "$T")" = "$UBER_MD5" ]; then
+    chmod 644 "$T" && mv -f "$T" "$KIMG" && sync && log "restored UberKernel 3.0.5-93" &&
+        rm -rf "/var/palm/$PID"
+else
+    rm -f "$T"; log "ERROR: could not write the original kernel; test kernel stays"
+fi
+mount -o remount,ro /boot 2>/dev/null
+exit 0

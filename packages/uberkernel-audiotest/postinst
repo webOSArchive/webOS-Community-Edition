@@ -1,0 +1,62 @@
+#!/bin/sh
+# UberKernel (TouchPad CE) Audio Test: see packages/uberkernel-audiotest/README.md.
+#
+# Replaces /boot/uImage-2.6.35-palm-tenderloin with the patched kernel, but only when the file
+# there is exactly CE's UberKernel 3.0.5-93 (or this package's kernel, on reinstall). The
+# original is backed up to $BAK first and checked; the new file is copied next to the target,
+# checked, then renamed into place, so a failure leaves the old kernel untouched.
+#
+# File operations only: Preware runs this inside LunaSysMgr, so nothing here may wait on the bus.
+
+PID=org.webosarchive.kernels.uberkernel-tpce-audiotest
+KIMG=/boot/uImage-2.6.35-palm-tenderloin
+UBER_MD5=@UBER_MD5@
+NEW_MD5=@NEW_MD5@
+BAK=/var/palm/$PID/uImage-uber-3.0.5-93
+LOG=/var/log/$PID.log
+log() { echo "$(date 2>/dev/null) postinst: $*" >> "$LOG" 2>/dev/null; echo "audiotest: $*"; }
+fail() { log "$*"; echo "UberKernel Audio Test: $*" >&2; mount -o remount,ro /boot 2>/dev/null; exit 1; }
+md5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+STAGE=
+for d in /media/cryptofs/apps/usr/palm/webosarchive/$PID /usr/palm/webosarchive/$PID; do
+    [ -f "$d/uImage" ] && STAGE=$d && break
+done
+[ -n "$STAGE" ] || fail "staged kernel not found; nothing changed"
+[ "$(md5 "$STAGE/uImage")" = "$NEW_MD5" ] || fail "staged kernel is damaged; nothing changed"
+
+grep -q "TENDERLOIN" /proc/cpuinfo || fail "not an HP TouchPad; nothing changed"
+# /boot/uImage must point at the normal kernel (an OTA in progress repoints it)
+[ "$(readlink /boot/uImage)" = "uImage-2.6.35-palm-tenderloin" ] ||
+    fail "/boot/uImage does not point at the normal kernel (an update pending?); nothing changed"
+
+cur=$(md5 "$KIMG")
+if [ "$cur" = "$NEW_MD5" ]; then
+    log "the test kernel is already installed"
+    exit 0
+fi
+[ "$cur" = "$UBER_MD5" ] || fail "the installed kernel is not webOS CE's UberKernel 3.0.5-93; nothing changed"
+
+# back up the original (kept outside the package, which Preware deletes on removal)
+mkdir -p "$(dirname "$BAK")"
+if [ "$(md5 "$BAK")" != "$UBER_MD5" ]; then
+    cp -f "$KIMG" "$BAK.tmp" && [ "$(md5 "$BAK.tmp")" = "$UBER_MD5" ] && mv -f "$BAK.tmp" "$BAK" ||
+        { rm -f "$BAK.tmp"; fail "could not back up the current kernel; nothing changed"; }
+fi
+
+mount -o remount,rw /boot || fail "could not make /boot writable; nothing changed"
+T=$KIMG.audiotest-new
+if cp -f "$STAGE/uImage" "$T" && sync && [ "$(md5 "$T")" = "$NEW_MD5" ]; then
+    chmod 644 "$T" && mv -f "$T" "$KIMG" && sync
+else
+    rm -f "$T"; fail "could not write the new kernel to /boot (space?); nothing changed"
+fi
+if [ "$(md5 "$KIMG")" = "$NEW_MD5" ]; then
+    log "installed the test kernel; active after a restart"
+else
+    # should not happen (rename is atomic); put the original back
+    cp -f "$BAK" "$T" && mv -f "$T" "$KIMG" && sync
+    fail "the new kernel did not verify after install; original restored"
+fi
+mount -o remount,ro /boot 2>/dev/null
+exit 0
