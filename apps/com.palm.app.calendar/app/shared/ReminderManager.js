@@ -92,6 +92,10 @@ enyo.kind({
 	//Checks for an existing reminder window, and if nonexistant, creates one of the appropriate size.
 	//If a reminder window does exist, if it's the correct size it reuses it, otherwise it closes, then opens a new one.
 	openReminderWindow: function openReminderWindow(reminder) {
+		if(!this.showPopups()){		// webOS CE: Pop-ups off: reminders are the dashboard's alone.
+			this.closeDialog();
+			return;
+		}
 		if(!reminder)
 			return;	//TODO: make sure this is safe.
 		var createWindow = (function createWindow(size) {
@@ -639,10 +643,17 @@ enyo.kind({
 		this.lunaAppManager.launchCalendarMissedReminders();
 	},
 
+	// webOS CE: Preferences' Pop-up Alerts switch. Off, no reminder opens a pop-up: each goes
+	// straight to the dashboard. Prefs written before the switch have no value and keep pop-ups.
+	showPopups: function showPopups(){
+		var prefs = this.prefsManager && this.prefsManager.prefs;
+		return !(prefs && prefs.reminderPopups === false);
+	},
+
 	//Dashboard reminders is everything except the currently displayed reminder
 	getDashboardReminders: function getDashboardReminders(){
 		var dr = JSON.parse(JSON.stringify(this.reminders));  //EVIL - Don't have ObjectUtils.clone anymore
-		if(this.currentReminder){
+		if(this.currentReminder && this.showPopups()){	// webOS CE: With no pop-up, the dashboard has them all.
 			delete dr[this.currentReminder._id];
 		}
 		var drList = [];
@@ -705,11 +716,13 @@ enyo.kind({
 	//Otherwise, show the detail view of the event.
 	dashIconTap: function dashIconTap(){
 		//this.rmlog("DASH: Icon tap");
+		// webOS CE: The list's first, not this.reminders[0] (keyed by id, so always undefined), and
+		// the method that exists, not doShowMissedRemindersList: both threw, so the tap did nothing.
 		if(this.dashboardList.length > 1){
-			this.doShowMissedRemindersList();
+			this.showMissedRemindersList();
 		}
-		else{
-			this.showEventDetails(this.reminders[0]);
+		else if(this.dashboardList.length){
+			this.showEventDetails(this.dashboardList[0]);
 		}
 	},
 

@@ -204,7 +204,12 @@ enyo.kind({
 					]},
 
 					{kind: enyo.RowGroup, caption: $L("Event Reminders"), components:[
-						{kind: "calendar.prefs.AlertSelector", onChange: "chooseAlert"}
+						{kind: "calendar.prefs.AlertSelector", onChange: "chooseAlert"},
+						// webOS CE: Off, reminders go to the dashboard without a pop-up (ReminderManager.showPopups).
+						{kind: enyo.HFlexBox, align: "center", components:[
+							{content: $L("Pop-up Alerts"), flex: 1},
+							{name: "popupsToggle", kind: enyo.ToggleButton, onChange: "popupsChanged"}
+						]}
 					]},
 
 					{kind: enyo.Group, caption: $L("Calendar Colors"), components: [
@@ -301,6 +306,7 @@ enyo.kind({
 		ui.allDayReminder	.setValue (this.prefs.defaultAllDayEventReminder);
 		ui.durationSelector	.setValue (this.prefs.defaultEventDuration);
 		ui.alertSelector	.setValue (this.prefs.alarmSoundOn);
+		ui.popupsToggle		.setState (this.prefs.reminderPopups !== false);	// webOS CE
 
 //		Commenting out the following but keeping it in case it is needed again.
 //		var utcStartTime = new Date (this.prefs.startTimeOfDay);
@@ -351,6 +357,11 @@ enyo.kind({
 
 	chooseAlert: function chooseAlert (inSender, inNewValue, inOldValue) {
 		this.prefs.alarmSoundOn = inNewValue;
+	},
+
+	// webOS CE: Saved with the other prefs when Preferences closes.
+	popupsChanged: function popupsChanged (inSender, inState) {
+		this.prefs.reminderPopups = inState;
 	},
 
 	chooseStartOfWeek: function chooseStartOfWeek () {

@@ -60,6 +60,10 @@ enyo.kind({
 	},
 
 	destroy: function destroy () {
+		// webOS CE: Stop watching, as exit() does: a pop-up closed for one of another size
+		// (ReminderManager.openReminderWindow) unloads without exit(), and its dialog went on
+		// receiving reminderState with its controls gone, a TypeError at each reminder after.
+		enyo.application.ignore({reminderState: this});
 		this.inherited (arguments);
 	},
 
