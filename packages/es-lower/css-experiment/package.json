@@ -1,0 +1,21 @@
+{
+  "name": "tool",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "autoprefixer": "^10.7.1",
+    "node-html-parser": "^9.0.20",
+    "postcss": "^8.5.35",
+    "postcss-calc": "^10.1.1",
+    "postcss-custom-properties": "^15.0.5",
+    "postcss-preset-env": "^11.6.3"
+  }
+}
