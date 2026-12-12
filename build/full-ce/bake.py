@@ -2960,6 +2960,13 @@ def main():
         sys.exit(f"ERROR: {rel} is not in the stock image")
     wcopy(rel, os.path.join(SYSTEM, rel), 0o644)
 
+    # Non-HP charger: a "Third party charger detected" banner instead of the
+    # persistent "Device May Not Charge" popup.
+    rel = "usr/lib/luna/system/luna-systemui/data/PowerdService.js"
+    if f"./{rel}" not in stock_names:
+        sys.exit(f"ERROR: {rel} is not in the stock image")
+    wcopy(rel, os.path.join(SYSTEM, rel), 0o644)
+
     # Calendar framework: repeat expansion rewritten around wall-clock times,
     # and southern daylight time (tools/calendar-sweep tests it). Every copy a
     # loader can reach: source, the app's concatenated.js, the services' minified.
