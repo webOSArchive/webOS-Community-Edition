@@ -30,6 +30,7 @@ Once per page context, before the page's first script, the shim also runs
 | `shim/` | `eslshim.so`: the `LD_PRELOAD` interposer for BrowserServer | `shim/build.sh` (Palm PDK gcc 4.3.3, Palm's v8.h from `lunace-build/staging`) |
 | `polyfill/` | `polyfill.js` builder: `core-js-modules.json` (target Chrome 9 = V8 2.5), whatwg-fetch, `dom.js` | `npm i && node build.js` in `polyfill/`; the build checks the result parses as ES5 |
 | `tools/` | `install-dev.sh <nduid> [--remove]`: dev install/uninstall over novacom. `sites.sh`: A/B a list of URLs with the shim off/on (screenshots + log). `v8check`: compiles files with the device's own `libv8.so` and prints line:column of any SyntaxError; the only trustworthy "does V8 2.5 parse this" test | `v8check`: see the comment in `v8check.cc` |
+| `POLYFILLS.md` | table of everything polyfill.js adds | |
 | `tests/` | `syntax-and-apis.html` (30 checks), `corpus.html` (35 popular libraries), `fetch-corpus.sh` (downloads them), `sites.txt` (the 20-site A/B list) | |
 
 ## Trying it

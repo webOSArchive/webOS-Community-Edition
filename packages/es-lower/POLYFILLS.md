@@ -1,0 +1,61 @@
+# es-lower polyfills
+
+What `polyfill/polyfill.js` adds to the TouchPad browser (WebKit 534.6, V8 2.5.9).
+It runs once per page, before the page's own scripts. Each feature is added only
+when the browser lacks it.
+
+## JavaScript built-ins (core-js, target Chrome 9)
+
+| Area | Added |
+|---|---|
+| Symbol | `Symbol`, `description`, `iterator`, `asyncIterator`, `toStringTag`, `toPrimitive` |
+| Promise | `Promise`, `finally`, `allSettled`, `any`, `withResolvers` |
+| Collections | `Map`, `Set`, `WeakMap`, `WeakSet`; Set `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`; `Map.groupBy` |
+| Object | `assign`, `entries`, `values`, `fromEntries`, `getOwnPropertyDescriptors`, `setPrototypeOf`, `is`, `hasOwn`, `groupBy`; ES2015 versions of `keys`, `freeze`, `seal`, `getPrototypeOf` and the rest |
+| Array | `from`, `of`, `includes`, `find`, `findIndex`, `findLast`, `findLastIndex`, `fill`, `flat`, `flatMap`, `at`, `copyWithin`, `toSorted`, `toReversed`, `toSpliced`, `with`, iterators |
+| String | `includes`, `startsWith`, `endsWith`, `repeat`, `padStart`, `padEnd`, `trimStart`, `trimEnd`, `at`, `replaceAll`, `matchAll`, `codePointAt`, `fromCodePoint`, `raw`, `isWellFormed`, `toWellFormed`, iterator |
+| Number / Math | `Number.isNaN`, `isFinite`, `isInteger`, `isSafeInteger`, `EPSILON`, `MAX/MIN_SAFE_INTEGER`, `parseFloat`, `parseInt`; `Math.trunc`, `sign`, `log10`, `log2`, `hypot`, `cbrt`, `clz32`, `imul`, `fround`, `expm1`, `log1p` |
+| Reflect | `construct`, `apply`, `ownKeys`, `getPrototypeOf`, `has`, `defineProperty`, `get`, `set`, `deleteProperty` |
+| Binary data | `ArrayBuffer`, `DataView`, all typed arrays (`Uint8Array` … `Float64Array`) with `from`, `of`, `fill`, `set`, `subarray`, `slice`, `indexOf`, `includes`, iterators. This WebKit has none |
+| RegExp | `flags`, `sticky` (`y`), and ES2015 `match`/`replace`/`search`/`split` behaviour |
+| Misc | `globalThis`, `queueMicrotask`, `JSON.stringify` fixes, `Date` `toPrimitive` |
+
+## Web APIs
+
+| Added | Source | Notes |
+|---|---|---|
+| `fetch`, `Headers`, `Request`, `Response` | whatwg-fetch | over `XMLHttpRequest` |
+| `URL`, `URLSearchParams` | core-js | |
+| `NodeList`/`HTMLCollection` `forEach` and iterators | core-js | |
+| `customElements` | @webcomponents/custom-elements | `class X extends HTMLElement` works once lowered |
+| `MutationObserver` | dom.js | over DOM mutation events, plus wrapped `setAttribute`/`removeAttribute`. Attributes set by the HTML parser are not seen |
+| `classList` | dom.js | `add`, `remove`, `toggle`, `contains`, `replace` |
+| `dataset` | dom.js | |
+| `Event` and `CustomEvent` constructors | dom.js | |
+| `matches`, `closest`, `toggleAttribute` | dom.js | |
+| `remove`, `before`, `after`, `replaceWith`, `append`, `prepend`, `replaceChildren` | dom.js | |
+| `requestAnimationFrame` | dom.js | timer-based |
+| `performance.now`, `timing`, `getEntriesByType`, `mark`/`measure` stubs | dom.js | timing values are approximate |
+| `document.currentScript` | dom.js | the last script element |
+| `crypto.randomUUID` | dom.js | only if a real `crypto.getRandomValues` exists (it doesn't on this WebKit, so nothing is added) |
+| `Window` | dom.js | constructor name for `instanceof Window` |
+| `SVGElement`, `SVGSVGElement`, `MathMLElement`, `ShadowRoot` | dom.js | stubs only, so `instanceof` checks return false instead of throwing. Nothing renders |
+
+## V8 2.5 bug fixes (fixes.js)
+
+| Bug | Fix | Broke |
+|---|---|---|
+| `defineProperty`/`freeze`/`getOwnPropertyDescriptor` throw "Cannot convert object to primitive value" on values without `toString` | safe `Array.prototype.toString` | highlight.js, Bootstrap, Chart.js |
+| Function `name`/`length` can't be redefined | `Object.defineProperty(fn, "name", …)` becomes a no-op | BBC, The Verge (Turbopack, esbuild `keepNames`) |
+| `u` and `s` regex flags accepted but ignored | RegExp wrapper translates `\u{…}`, astral characters and `.` under `s` | marked |
+| polyfilled Symbols are objects, so `toPrimitive` helpers throw | `Symbol.prototype[Symbol.toPrimitive]` | axios |
+
+## Deliberately not added
+
+| Missing | Why |
+|---|---|
+| `Proxy` | can't be emulated in ES5 (Vue 3, Alpine 3 reactivity) |
+| `Intl` | far too large |
+| `crypto.getRandomValues` | faking it with `Math.random` would be a security lie |
+| `BigInt` | literals are rewritten to `BigInt("…")` calls so files parse; `BigInt` itself does not exist |
+| SVG, WebGL, CSS features | not reachable from JavaScript |
