@@ -33,8 +33,13 @@ run <<'X'
 stop browserserver >/dev/null 2>&1
 mount -o remount,rw /
 mkdir -p /usr/palm/eslower
-mv /tmp/eslower /tmp/polyfill.js /usr/palm/eslower/; mv /tmp/eslshim.so /usr/lib/
-chmod 755 /usr/palm/eslower/eslower /usr/lib/eslshim.so; chmod 644 /usr/palm/eslower/polyfill.js
+# Never overwrite a library in place: a process that has it mapped (a running
+# BrowserServer) crashes in ld.so on its next symbol lookup. Copy beside it, then
+# rename, so running processes keep the old inode.
+put() { cp "$1" "$2.new" && chmod "$3" "$2.new" && mv -f "$2.new" "$2" && rm -f "$1"; }
+put /tmp/eslower /usr/palm/eslower/eslower 755
+put /tmp/polyfill.js /usr/palm/eslower/polyfill.js 644
+put /tmp/eslshim.so /usr/lib/eslshim.so 755
 F=/etc/event.d/browserserver
 grep -q eslshim.so $F || sed -i 's#export LD_PRELOAD="/usr/lib/libptmalloc3.so"#export LD_PRELOAD="/usr/lib/libptmalloc3.so /usr/lib/eslshim.so"#' $F
 grep -q /var/cache/eslower $F || sed -i 's#^    exec /usr/bin/BrowserServer#    mkdir -p /var/cache/eslower \&\& chown 1000:1000 /var/cache/eslower\n    exec /usr/bin/BrowserServer#' $F
