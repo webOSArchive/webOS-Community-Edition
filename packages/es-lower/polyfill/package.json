@@ -1,0 +1,15 @@
+{
+  "name": "eslower-polyfill",
+  "private": true,
+  "description": "Builds polyfill.js for the eslower BrowserServer shim",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "devDependencies": {
+    "@webcomponents/custom-elements": "^1.6.1",
+    "acorn": "^8.14.0",
+    "core-js-builder": "^3.40.0",
+    "terser": "^5.37.0",
+    "whatwg-fetch": "^3.6.20"
+  }
+}

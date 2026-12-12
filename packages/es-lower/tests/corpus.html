@@ -1,0 +1,73 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>library corpus</title><style>body{font:13px sans-serif;margin:8px}#out{-webkit-column-count:2}.r{padding:1px 5px;margin:1px 0;display:inline-block;width:96%}.ok{background:#bfb}.bad{background:#fbb}h1{font-size:20px;margin:0 0 6px}</style></head><body><h1 id="h">library corpus</h1><div id="out"></div>
+<script>var OUT=document.getElementById("out"),PASS=0,N=0,T0=0;function rep(n,ok,x){N++;if(ok)PASS++;var d=document.createElement("div");d.className="r "+(ok?"ok":"bad");d.appendChild(document.createTextNode((ok?"PASS ":"FAIL ")+n+(x?" - "+x:"")));OUT.appendChild(d);document.getElementById("h").innerHTML="library corpus: "+PASS+" / "+N+" pass";}</script>
+<script>T0=Date.now();</script><script src="jquery3.js"></script>
+<script>try{rep('jQuery3',(jQuery.noConflict(true)('<b>x</b>').text()==='x'),(Date.now()-T0)+" ms")}catch(e){rep('jQuery3',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="lodash.js"></script>
+<script>try{rep('lodash',(_.chunk([1,2,3],2).length===2),(Date.now()-T0)+" ms")}catch(e){rep('lodash',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="moment.js"></script>
+<script>try{rep('moment',(moment('2020-01-02').format('YYYY')==='2020'),(Date.now()-T0)+" ms")}catch(e){rep('moment',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="dayjs.js"></script>
+<script>try{rep('dayjs',(dayjs('2020-01-02').year()===2020),(Date.now()-T0)+" ms")}catch(e){rep('dayjs',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="luxon.js"></script>
+<script>try{rep('luxon',(luxon.DateTime.fromISO('2020-01-02').year===2020),(Date.now()-T0)+" ms")}catch(e){rep('luxon',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="axios.js"></script>
+<script>try{rep('axios',(typeof axios.get==='function'),(Date.now()-T0)+" ms")}catch(e){rep('axios',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="fuse.js"></script>
+<script>try{rep('Fuse',(new Fuse(['apple','banana']).search('appl').length>0),(Date.now()-T0)+" ms")}catch(e){rep('Fuse',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="mithril.js"></script>
+<script>try{rep('mithril',(typeof m.render==='function' && (function(){var d=document.createElement('div');m.render(d,m('i','ok'));return d.innerHTML==='<i>ok</i>'})()),(Date.now()-T0)+" ms")}catch(e){rep('mithril',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="preact.js"></script>
+<script>try{rep('preact',((function(){var d=document.createElement('div');preact.render(preact.h('i',null,'ok'),d);return d.innerHTML==='<i>ok</i>'})()),(Date.now()-T0)+" ms")}catch(e){rep('preact',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="react.js"></script>
+<script>try{rep('React 18',(typeof React.createElement==='function'),(Date.now()-T0)+" ms")}catch(e){rep('React 18',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="reactdom.js"></script>
+<script>try{rep('ReactDOM 18',((function(){var d=document.createElement('div');ReactDOM.flushSync(function(){ReactDOM.createRoot(d).render(React.createElement('i',null,'ok'))});return d.innerHTML==='<i>ok</i>'})()),(Date.now()-T0)+" ms")}catch(e){rep('ReactDOM 18',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="vue2.js"></script>
+<script>try{rep('Vue 2',((function(){var d=document.createElement('div');document.body.appendChild(d);var v=new Vue({el:d,render:function(h){return h('i','ok')}});var r=v.$el.outerHTML==='<i>ok</i>';v.$el.parentNode.removeChild(v.$el);return r})()),(Date.now()-T0)+" ms")}catch(e){rep('Vue 2',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="rxjs.js"></script>
+<script>try{rep('rxjs',((function(){var s=0;rxjs.of(1,2,3).pipe(rxjs.map(function(x){return x*2})).subscribe(function(x){s+=x});return s===12})()),(Date.now()-T0)+" ms")}catch(e){rep('rxjs',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="marked.js"></script>
+<script>try{rep('marked (ES2015+)',(marked.parse('# hi').indexOf('<h1')===0),(Date.now()-T0)+" ms")}catch(e){rep('marked (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="highlight.js"></script>
+<script>try{rep('highlight.js 11 (ES2015+)',(hljs.highlight('var a=1',{language:'javascript'}).value.indexOf('hljs-keyword')>0),(Date.now()-T0)+" ms")}catch(e){rep('highlight.js 11 (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="prism.js"></script>
+<script>try{rep('Prism',(Prism.highlight('var a',Prism.languages.javascript,'javascript').indexOf('token')>0),(Date.now()-T0)+" ms")}catch(e){rep('Prism',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="katex.js"></script>
+<script>try{rep('KaTeX (ES2015+)',(katex.renderToString('x^2').indexOf('katex')>0),(Date.now()-T0)+" ms")}catch(e){rep('KaTeX (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="htmx.js"></script>
+<script>try{rep('htmx 2 (ES2015+)',(typeof htmx.ajax==='function'),(Date.now()-T0)+" ms")}catch(e){rep('htmx 2 (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="d3.js"></script>
+<script>try{rep('d3 v7 (ES2015+)',(d3.max([1,5,3])===5 && d3.scaleLinear().domain([0,10]).range([0,100])(5)===50),(Date.now()-T0)+" ms")}catch(e){rep('d3 v7 (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="chart.js"></script>
+<script>try{rep('Chart.js 4 (ES2018)',(typeof Chart==='function' && !!Chart.registry),(Date.now()-T0)+" ms")}catch(e){rep('Chart.js 4 (ES2018)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="gsap.js"></script>
+<script>try{rep('GSAP',(typeof gsap.to==='function'),(Date.now()-T0)+" ms")}catch(e){rep('GSAP',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="popper.js"></script>
+<script>try{rep('Popper 2',(typeof Popper.createPopper==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Popper 2',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="bootstrap.js"></script>
+<script>try{rep('Bootstrap 5 (ES2015+)',(typeof bootstrap.Modal==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Bootstrap 5 (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="sortable.js"></script>
+<script>try{rep('Sortable',(typeof Sortable.create==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Sortable',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="flatpickr.js"></script>
+<script>try{rep('flatpickr',(typeof flatpickr==='function'),(Date.now()-T0)+" ms")}catch(e){rep('flatpickr',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="choices.js"></script>
+<script>try{rep('Choices (ES2015+)',(typeof Choices==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Choices (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="tomselect.js"></script>
+<script>try{rep('Tom Select (ES2015+)',(typeof TomSelect==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Tom Select (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="swiper.js"></script>
+<script>try{rep('Swiper 11 (ES2015+)',(typeof Swiper==='function'),(Date.now()-T0)+" ms")}catch(e){rep('Swiper 11 (ES2015+)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="sweetalert2.js"></script>
+<script>try{rep('SweetAlert2 (ES2022)',(typeof Swal.fire==='function'),(Date.now()-T0)+" ms")}catch(e){rep('SweetAlert2 (ES2022)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="socketio.js"></script>
+<script>try{rep('socket.io client',(typeof io==='function'),(Date.now()-T0)+" ms")}catch(e){rep('socket.io client',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="leaflet.js"></script>
+<script>try{rep('Leaflet',(typeof L.map==='function' && L.latLng(1,2).lat===1),(Date.now()-T0)+" ms")}catch(e){rep('Leaflet',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="mathjs.js"></script>
+<script>try{rep('math.js (BigInt literal)',(math.evaluate('2+3*4')===14),(Date.now()-T0)+" ms")}catch(e){rep('math.js (BigInt literal)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="three.js"></script>
+<script>try{rep('three.js (ES2018)',(new THREE.Vector3(1,2,2).length()===3),(Date.now()-T0)+" ms")}catch(e){rep('three.js (ES2018)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="alpine.js"></script>
+<script>try{rep('Alpine 3 (needs Proxy)',(typeof Alpine==='object'),(Date.now()-T0)+" ms")}catch(e){rep('Alpine 3 (needs Proxy)',false,String(e).slice(0,90))}</script>
+<script>T0=Date.now();</script><script src="vue3.js"></script>
+<script>try{rep('Vue 3 (needs Proxy)',((function(){var d=document.createElement('div');Vue.createApp({render:function(){return Vue.h('i','ok')}}).mount(d);return d.innerHTML==='<i>ok</i>'})()),(Date.now()-T0)+" ms")}catch(e){rep('Vue 3 (needs Proxy)',false,String(e).slice(0,90))}</script>
+</body></html>

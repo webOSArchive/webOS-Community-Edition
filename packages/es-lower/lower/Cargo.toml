@@ -1,0 +1,20 @@
+[package]
+name = "eslower"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+swc = "*"
+swc_common = "*"
+swc_ecma_ast = "*"
+swc_ecma_visit = "*"
+anyhow = "1"
+# helpers are only inlined with this feature; without it they become require() calls
+swc_ecma_transforms_base = { version = "*", features = ["inline-helpers"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

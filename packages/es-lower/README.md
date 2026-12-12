@@ -1,0 +1,160 @@
+# es-lower: modern JavaScript for the TouchPad browser
+
+Status: **experiment** (2026-12-12). Not baked; nothing in the image uses it yet.
+
+The TouchPad browser's engine is WebKit 534.6 with **V8 2.5.9** (`libv8.so`, Palm
+build 2.5.9.22-9): ES5 only. Most of the web now ships ES2015+ syntax, which V8 2.5
+can't parse, and one parse error throws out a whole script file. Polyfills can't fix
+syntax. es-lower does, on the device, with no proxy:
+
+```
+page script ──> v8::Script::Compile (interposed by eslshim.so in BrowserServer)
+                  │ compiles? ── yes ──> done (ES5 pages pay nothing)
+                  │ SyntaxError
+                  v
+                cache hit (SHA-256 of the source)? ── yes ──> compile the cached ES5
+                  │ no
+                  v
+                eslower (SWC, static ARM binary) lowers it to ES5 ──> cache ──> compile
+```
+
+Once per page context, before the page's first script, the shim also runs
+`polyfill.js` (core-js subset, fetch, typed arrays, DOM shims): lowered code needs
+`Promise`, `Map`, `WeakMap`, `Symbol` and the like, and so do many ES5 sites.
+
+## Pieces
+
+| Dir | What | Build |
+|---|---|---|
+| `lower/` | `eslower`: stdin → ES5 on stdout. SWC with helpers inlined, whitespace-minified, plus two V8 2.5 fixes (below) | `lower/build.sh [--host]` (Docker; a static musl armhf binary, so the 2.6.35 kernel runs it and the device glibc 2.8 doesn't matter) |
+| `shim/` | `eslshim.so`: the `LD_PRELOAD` interposer for BrowserServer | `shim/build.sh` (Palm PDK gcc 4.3.3, Palm's v8.h from `lunace-build/staging`) |
+| `polyfill/` | `polyfill.js` builder: `core-js-modules.json` (target Chrome 9 = V8 2.5), whatwg-fetch, `dom.js` | `npm i && node build.js` in `polyfill/`; the build checks the result parses as ES5 |
+| `tools/` | `install-dev.sh <nduid> [--remove]`: dev install/uninstall over novacom. `sites.sh`: A/B a list of URLs with the shim off/on (screenshots + log). `v8check`: compiles files with the device's own `libv8.so` and prints line:column of any SyntaxError; the only trustworthy "does V8 2.5 parse this" test | `v8check`: see the comment in `v8check.cc` |
+| `tests/` | `syntax-and-apis.html` (30 checks), `corpus.html` (35 popular libraries), `fetch-corpus.sh` (downloads them), `sites.txt` (the 20-site A/B list) | |
+
+## Trying it
+
+```
+lower/build.sh && shim/build.sh && (cd polyfill && npm i && node build.js)
+tools/install-dev.sh <nduid>            # --remove undoes it (stock upstart job, files, cache)
+tests/fetch-corpus.sh /tmp/corpus       # then copy to /media/internal and open the pages
+```
+
+Dev units only: it remounts `/` and edits `/etc/event.d/browserserver`.
+
+## Results (2026-12-12, TouchPad on CE 3.2.0)
+
+| Test | Stock browser | With es-lower |
+|---|---|---|
+| Parse: 37 library bundles through the device V8 | 17 fail to parse | 37/37 parse |
+| Run: `corpus.html`, 35 libraries | 14 pass | **32 pass** |
+| `syntax-and-apis.html`: arrows, classes + private fields, destructuring, spread, `?.`/`??`, generators, async/await, block scoping; Promise, fetch, Map, URLSearchParams, classList, dataset, MutationObserver, custom elements, d3 v7 | most fail | 30/30 |
+
+Still failing in the corpus: Vue 3 (Proxy), math.js (stack overflow at run time, after
+lowering), luxon (needs `Intl`). Alpine 3 passes init, but its reactivity is Proxy-based.
+
+Lowering cost on the device (SWC, first visit only, then cached): about 4.5 s per MB,
+5–25 MB peak RSS. alpine 45 KB 0.4 s, vue3 158 KB 1.0 s, d3 280 KB 1.9 s, three.js
+670 KB 2.9 s.
+
+**Real sites**: 20 sites, A/B with `tools/sites.sh`. Pages that were blank stay
+blank, and pages that worked keep working. The script errors that es-lower fixed
+(BBC: 12 module loads killed, now 0) didn't change how those pages look: what's broken
+on modern news sites is the **CSS layout**, not the scripts. Several sites (Wikipedia,
+NPR, NYT, Reddit, Stack Overflow) refuse the TouchPad at their bot walls whether or not
+es-lower is on. That is the network fingerprint (TLS ClientHello, HTTP/1.1 only,
+header set), not the user agent: curl with either user agent gets the same answers,
+and Firefox on the same network gets through. So es-lower is what lets modern
+**JavaScript** run (web apps, libraries, widgets), but it doesn't by itself make
+today's big sites render.
+
+## What polyfill.js adds
+
+core-js (modules in `core-js-modules.json`, target Chrome 9): Symbol, Promise,
+Map/Set/WeakMap/WeakSet with the ES2025 Set methods, the Object/Array/String/Number/Math
+statics, Reflect, URL/URLSearchParams, typed arrays + ArrayBuffer/DataView (this WebKit
+has none), RegExp flags/dotAll/sticky. Plus whatwg-fetch, the
+`@webcomponents/custom-elements` polyfill, and:
+
+- `dom.js`: Event/CustomEvent constructors, matches/closest, ChildNode/ParentNode
+  methods, classList, dataset, MutationObserver (over DOM mutation events plus wrapped
+  set/removeAttribute), requestAnimationFrame, performance.now/timing/getEntriesByType,
+  `document.currentScript`, `Window`, crypto.randomUUID (only when a real
+  `getRandomValues` exists), and constructor stubs for SVG/MathML/ShadowRoot so
+  `instanceof` checks are false instead of throwing.
+- `fixes.js`: V8 2.5 bugs that break correct code (next section).
+
+Each part runs in its own try/catch, and the whole file runs once per global even if it
+is loaded twice.
+
+## V8 2.5 runtime bugs found (worked around in fixes.js)
+
+- **GetOwnProperty does `== false` on an internal descriptor array**, so it throws
+  "Cannot convert object to primitive value" when a property value has no `toString`
+  (`Object.create(null)`). That breaks defineProperty/freeze/seal/
+  getOwnPropertyDescriptor (highlight.js, Bootstrap, Chart.js). Fix: a safe
+  `Array.prototype.toString`.
+- **Function `name`/`length` are read-only.** ES2015 made them configurable, and
+  bundlers rename functions with `Object.defineProperty(fn, "name", …)` (Turbopack's
+  chunk loader, esbuild `keepNames`). On V8 2.5 that throws, with a garbled message
+  ("Cannot redefine property: defineProperty"), and kills the module. Fix: that one
+  case is a no-op.
+- **core-js RegExp accepts `u` and `s` and ignores them.** Probes test behaviour, and a
+  RegExp wrapper translates `\u{…}`, astral characters and astral classes into
+  surrogate pairs, and `.` under `s` into `[\s\S]` (marked).
+- **core-js Symbols are objects** here, so Babel/SWC's `_toPrimitive` helper threw on
+  them (axios). Fix: `Symbol.prototype[Symbol.toPrimitive]`.
+
+## Why it hooks where it does
+
+libWebKitLuna imports exactly two V8 compile entry points, both
+`v8::Script::Compile`; the 3-argument overload calls the 4-argument one through the
+PLT. So one interposed symbol sees every external script, inline script and `on*=`
+handler, with no binary patching. `eval`/`new Function` are not seen (they don't go
+through the API), which is what feature detection wants. `type="module"` scripts never
+reach the compiler at all: old WebKit skips them, so a site's `nomodule` fallback runs.
+
+`LD_PRELOAD` is set only in `/etc/event.d/browserserver`, so WebAppMgr and the webOS
+apps, which share `libv8.so`, never load the shim.
+
+BrowserServer drops to uid 1000; the upstart job creates `/var/cache/eslower` for it.
+The cache is capped at 24 MB (oldest out). `/var/cache/eslower/off` passes everything
+through untouched (A/B testing, and a kill switch). The log is
+`/var/cache/eslower/eslower.log`: one line per lowering, cache hit and failure, plus
+every uncaught page exception (V8 message listener), which is how a failing site
+explains itself.
+
+## V8 2.5 parser quirks found (and worked around in eslower)
+
+- `if (a) do x; while (b); else y` is valid ES5, but V8 2.5 says "Unexpected token
+  else". eslower braces every if-branch that has an else.
+- BigInt literals (`1n`) have no ES5 form; they fail the whole file. eslower writes
+  `BigInt("1")`, so the file parses and only BigInt code fails, when it runs.
+
+## Hard limits (no polyfill can fix these)
+
+- **Proxy.** Vue 3, Alpine 3, MobX 6 and other Proxy-based reactivity can't run.
+  ES5 has no way to trap property access on arbitrary keys.
+- **No SVG, MathML or WebGL in this WebKit build.** `SVGElement` etc. are stubbed so
+  `instanceof` tests don't throw; drawing still won't happen.
+- **CSS.** Grid, custom properties and modern flexbox are untouched: the CSS parser is
+  internal to libWebKitLuna, with no clean hook.
+- **Regex features** (`u`/`y`/`s` flags, lookbehind, named groups) are only partly
+  lowered by SWC.
+- **Speed.** First visit lowers at ~4.5 s per MB of script, blocking the page; cached
+  visits are fast. Lowered generator/regex-heavy code also runs slower: marked takes
+  ~5.7 s and highlight.js ~3 s even from cache.
+- **Intl** (luxon, `toLocaleString` options): not polyfilled, too large.
+- **`window.crypto`** doesn't exist. It isn't faked: a `getRandomValues` backed by
+  `Math.random` would be a security lie.
+
+## Open questions before this could ship
+
+- **Size and placement.** `eslower` is a 15 MB static binary and `/` has little room;
+  `/var` or cryptofs would need the upstart job to point `ESL_BIN` there.
+- **Every script compiles twice** (log shows "lowered" then a "cache" hit for the
+  same source); worth understanding before measuring speed further.
+- **CSS** is now the bigger gap for real sites, and needs a separate approach.
+- **Exception logging** sets `SetCaptureStackTraceForUncaughtExceptions` for the
+  whole BrowserServer; cheap, but a dev feature, and it should be behind a flag in a
+  release build.

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>eslower test</title>
+<style>
+body{font:15px sans-serif;margin:10px;background:#fff;color:#000}#out{-webkit-column-count:2}
+.r{padding:2px 6px;margin:2px 0;display:inline-block;width:95%}.ok{background:#bfb}.bad{background:#fbb}
+h1{font-size:30px;margin:0 0 10px}
+</style></head><body>
+<h1>eslower test page</h1>
+<div id="out"></div>
+<script>
+// ES5 reporter
+var OUT = document.getElementById('out');
+function report(name, ok, extra) {
+  var d = document.createElement('div');
+  d.className = 'r ' + (ok ? 'ok' : 'bad');
+  d.appendChild(document.createTextNode((ok ? 'PASS ' : 'FAIL ') + name + (extra ? ' - ' + extra : '')));
+  OUT.appendChild(d);
+}
+window.onerror = function (m, u, l) { report('uncaught', false, m + ' @' + l); };
+report('ES5 inline script runs', true);
+</script>
+<script>
+// ES2015..ES2022 syntax in one inline script
+const add = (a, b = 2, ...rest) => a + b + rest.length;
+class Animal { #name; static count = 0; constructor(n) { this.#name = n; Animal.count++; } get name() { return this.#name; } }
+class Dog extends Animal { speak() { return `${this.name} barks`; } }
+const { x, ...others } = { x: 1, y: 2, z: 3 };
+const arr = [...[1, 2], ...new Set([3, 3, 4])];
+let opt = null;
+report('arrow/default/rest', add(1) === 3 && add(1, 1, 9, 9) === 4);
+report('class + private field + extends', new Dog('Rex').speak() === 'Rex barks' && Animal.count === 1);
+report('destructuring + object rest', x === 1 && Object.keys(others).join() === 'y,z');
+report('spread + Set', arr.join() === '1,2,3,4');
+report('optional chaining / ??', (opt?.a?.b ?? 'dflt') === 'dflt');
+let gen = function* () { yield 1; yield 2; };
+report('generators + for..of', (() => { let s = 0; for (const v of gen()) s += v; return s; })() === 3);
+async function af() { const v = await Promise.resolve(41); return v + 1; }
+af().then(v => report('async/await', v === 42), e => report('async/await', false, String(e)));
+report('exponent / numeric separator', 2 ** 10 === 1_024);
+class XHello extends HTMLElement { connectedCallback() { this.textContent = `hello from <x-hello>`; } }
+try {
+  customElements.define('x-hello', XHello);
+  const xh = document.createElement('x-hello'); document.body.appendChild(xh);
+  setTimeout(() => report('custom element (class extends HTMLElement)', xh.textContent === 'hello from <x-hello>', xh.textContent), 50);
+} catch (e) { report('custom element (class extends HTMLElement)', false, String(e)); }
+label: for (const k of [1]) { report('block scoping (let in loop closures)', (() => { const fs = []; for (let i = 0; i < 3; i++) fs.push(() => i); return fs.map(f => f()).join(); })() === '0,1,2'); }
+</script>
+<script>
+// ES5 syntax but modern APIs: only the polyfills can make these pass
+report('Promise', typeof Promise === 'function');
+report('fetch', typeof fetch === 'function');
+report('Map/WeakMap', typeof Map === 'function' && typeof WeakMap === 'function');
+report('Array.from/includes', Array.from('ab').join() === 'a,b' && [1, 2].includes(2));
+report('Object.entries/assign', Object.entries({ a: 1 })[0][1] === 1 && Object.assign({}, { b: 2 }).b === 2);
+report('String padStart/startsWith', 'x'.padStart(3, '-') === '--x' && 'abc'.startsWith('ab'));
+report('URLSearchParams', new URLSearchParams('a=1&b=2').get('b') === '2');
+report('Element.closest', document.getElementById('out').closest('body') === document.body);
+report('CustomEvent ctor', (function () { try { return new CustomEvent('x', { detail: 5 }).detail === 5; } catch (e) { return false; } })());
+report('classList', (function () { var e = document.createElement('i'); e.classList.add('a', 'b'); e.classList.remove('a'); return e.className === 'b' && e.classList.contains('b'); })());
+(function () {
+  var host = document.createElement('div'); document.body.appendChild(host);
+  var mo = new MutationObserver(function (recs) {
+    report('MutationObserver', recs.length >= 2 && recs[0].addedNodes.length === 1, recs.length + ' records');
+    mo.disconnect(); host.parentNode.removeChild(host);
+  });
+  mo.observe(host, { childList: true, attributes: true });
+  host.appendChild(document.createElement('b')); host.setAttribute('data-x', '1');
+})();
+report('Set.prototype.union', new Set([1]).union(new Set([2])).size === 2);
+report('performance.timing', typeof performance.timing.responseStart === 'number');
+report('dataset', (function () { var e = document.createElement('i'); e.setAttribute('data-color-scheme', 'dark'); return e.dataset.colorScheme === 'dark'; })());
+report('defineProperty(fn, "name") (bundler keepNames)', (function () { var f = function () {}; Object.defineProperty(f, 'name', { value: 'module evaluation', configurable: true }); return true; })());
+report('NodeList.forEach', typeof document.querySelectorAll('div').forEach === 'function');
+</script>
+<div id="chart" class="r" style="height:auto">d3: not run</div>
+<script src="d3.min.js"></script>
+<script>
+var t0 = Date.now();
+try {
+  var data = [4, 8, 15, 16, 23, 42];
+  var x = d3.scaleLinear().domain([0, d3.max(data)]).range([0, 400]);
+  var c = d3.select('#chart').text('d3 v' + d3.version + ' (ES2015+ bundle, lowered), bars drawn with divs:');
+  c.selectAll('div.bar').data(data).enter().append('div').attr('class', 'bar')
+    .style('background', '#46a').style('color', '#fff').style('margin', '2px 0')
+    .style('width', function (d) { return x(d) + 'px'; }).text(function (d) { return d; });
+  report('d3 v7 chart', d3.selectAll('div.bar').size() === 6, (Date.now() - t0) + ' ms');
+} catch (e) { report('d3 v7 chart', false, String(e)); }
+</script>
+</body></html>
