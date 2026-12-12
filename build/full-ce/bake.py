@@ -2960,7 +2960,7 @@ def main():
         sys.exit(f"ERROR: {rel} is not in the stock image")
     wcopy(rel, os.path.join(SYSTEM, rel), 0o644)
 
-    # Non-HP charger: a "Third party charger detected" banner instead of the
+    # Non-HP charger: a "Third Party Charger Detected" banner instead of the
     # persistent "Device May Not Charge" popup.
     rel = "usr/lib/luna/system/luna-systemui/data/PowerdService.js"
     if f"./{rel}" not in stock_names:

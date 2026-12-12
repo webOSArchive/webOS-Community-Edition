@@ -7,7 +7,7 @@ re-applying CE's edits. The apps themselves are in [`../apps/`](../apps/).
 | Path | Base | CE change |
 |---|---|---|
 | `usr/lib/luna/system/luna-systemui/data/StoragedService.js` | stock 3.0.5 | plugging in USB shows a banner and the dashboard, not the persistent popup; tapping the banner opens that popup. CE only: Lunacy's host handles USB |
-| `usr/lib/luna/system/luna-systemui/data/PowerdService.js` | stock 3.0.5 | a charger that isn't HP's shows a "Third party charger detected" banner, not the persistent "Device May Not Charge" popup. CE only: Lunacy's host handles charging |
+| `usr/lib/luna/system/luna-systemui/data/PowerdService.js` | stock 3.0.5 | a charger that isn't HP's shows a "Third Party Charger Detected" banner, not the persistent "Device May Not Charge" popup. CE only: Lunacy's host handles charging |
 | `usr/palm/frameworks/calendar/submission/` | stock 3.0.5 (submission 42) | repeat expansion rewritten around wall-clock times, in `event-manager.js`, `rrule-manager.js` and the two built copies, and, in `timezone-manager.js`, daylight time south of the equator and Windows zone names. The stored event format is unchanged. `tools/calendar-sweep` tests it |
 | `etc/palm/timezone.txt`, `usr/palm/ext-timezones.json` | stock 3.0.5 | offsets and `supportsDST` refreshed for tzdata 2026f. The compiled zone files are `AddToImage/PatchOrReplace/zoneinfo-2026f.tgz`, from `tools/tzdata/build-zoneinfo.sh` |
 | `usr/palm/public/accounts/com.palm.palmprofile/` | stock 3.0.5 | named "webOS Account" in every locale |

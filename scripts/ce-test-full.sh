@@ -559,7 +559,7 @@ have /var/luna/preferences/used-first-card && P "23  used-first-card marker pres
   || F "23  used-first-card missing: the tutorial will show"
 grep -q "USB Connected" /usr/lib/luna/system/luna-systemui/data/StoragedService.js 2>/dev/null \
   && P "23  USB banner (StoragedService.js is CE's)" || F "23  StoragedService.js is stock: USB popup instead of banner"
-grep -q "Third party charger detected" /usr/lib/luna/system/luna-systemui/data/PowerdService.js 2>/dev/null \
+grep -q "Third Party Charger Detected" /usr/lib/luna/system/luna-systemui/data/PowerdService.js 2>/dev/null \
   && P "23  charger banner (PowerdService.js is CE's)" || F "23  PowerdService.js is stock: Device May Not Charge popup"
 # LunaCE loads no fallback layout or dock file when IgnoreLegacyCustomizationFiles
 # is set: the launcher must read the customization copy, which ce-firstboot-tweaks

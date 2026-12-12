@@ -161,7 +161,7 @@ enyo.kind({
 		// webOS CE: a banner, not the persistent "Device May Not Charge" popup. HP's adapters
 		// aren't sold any more, and the device charges fine from others.
 		var soundClassName = enyo.application.getTelephonyService().getOnActiveCall() ? "none" : "notifications";
-		enyo.windows.addBannerMessage($L("Third party charger detected"), "{}", '/usr/lib/luna/system/luna-systemui/images/notification-small-charging.png', soundClassName, "/usr/palm/sounds/charging.mp3");
+		enyo.windows.addBannerMessage($L("Third Party Charger Detected"), "{}", '/usr/lib/luna/system/luna-systemui/images/notification-small-charging.png', soundClassName, "/usr/palm/sounds/charging.mp3");
 		this.notChargingAlertTimer = undefined;
 	},
 
