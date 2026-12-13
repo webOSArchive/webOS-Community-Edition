@@ -241,6 +241,9 @@ grep -q "wm8994fll" /proc/version && P "7   kernel has the grainy-audio fix" || 
 for d in ssl11 curl11; do
   m=$(md5sum /usr/lib/$d/libssl.so.1.1 2>/dev/null | cut -c1-32)
   [ "$m" = "0e209e17c4369236f000eb4d5a4847bb" ] && P "7   $d libssl is eded911 (modern hello)" || F "7   $d libssl md5 ${m:-none}, not eded911"
+  # f6ebc14: certificates installed with Certificate Manager (0.9.8-hash links) are found
+  m=$(md5sum /usr/lib/$d/libcrypto.so.1.1 2>/dev/null | cut -c1-32)
+  [ "$m" = "fcb451ab483addd2c873e9b0c03f0956" ] && P "7   $d libcrypto is f6ebc14 (finds installed certificates)" || F "7   $d libcrypto md5 ${m:-none}, not f6ebc14"
 done
 # 3.3.0: password Show/Hide (Enyo patch 0018)
 grep -q "revealable" /usr/palm/frameworks/enyo/0.10/framework/build/enyo-build.js \
