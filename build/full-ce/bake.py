@@ -231,6 +231,9 @@ def inputs_stamp():
                     os.path.relpath(os.path.join(dp, fn), PROJ)
                     for dp, _, fns in sorted(os.walk(os.path.join(PROJ, "packages", "es-lower", "prebuilt")))
                     for fn in sorted(fns)) + tuple(
+                    os.path.relpath(os.path.join(dp, fn), PROJ)
+                    for dp, _, fns in sorted(os.walk(os.path.join(PROJ, "packages", "uberkernel-audiotest", "prebuilt")))
+                    for fn in sorted(fns)) + tuple(
                     "packages/ce-emoji/images/72/" + n for n in sorted(
                         os.listdir(os.path.join(PROJ, "packages", "ce-emoji", "images", "72")))):
         with open(os.path.join(PROJ, rel), "rb") as f:
@@ -3322,6 +3325,20 @@ def main():
                 wcopy(rel, full, 0o644)
                 kn += 1
     log(f"  {kn} kernel files (uImage/System.map/config + modules)")
+    # 3.3.0: the grainy-audio fix (WM8994 FLL relock) -- the same UberKernel
+    # 3.0.5-93 source and config plus one patch (packages/uberkernel-audiotest).
+    # Only uImage and its System.map change; modules and config stay the ipk's.
+    KIMG = "boot/uImage-2.6.35-palm-tenderloin"
+    UBER_MD5, AUDIO_MD5 = "f120c02c5b300735b03d4ce796c25dc7", "07cf43b36b9d38c6d23d30bac4f2ab9f"
+    if md5(open(os.path.join(kbase, KIMG), "rb").read()) != UBER_MD5:
+        sys.exit("ERROR: the UberKernel ipk's uImage is not the 3.0.5-93 the audio fix was built on")
+    kpre = os.path.join(PROJ, "packages", "uberkernel-audiotest", "prebuilt")
+    kdata = open(os.path.join(kpre, KIMG), "rb").read()
+    if md5(kdata) != AUDIO_MD5:
+        sys.exit("ERROR: packages/uberkernel-audiotest/prebuilt uImage is not the tested build")
+    w(KIMG, kdata, 0o644)
+    wcopy("boot/System.map-2.6.35-palm-tenderloin",
+          os.path.join(kpre, "boot/System.map-2.6.35-palm-tenderloin"), 0o644)
 
     # 14) Preware : PRELOAD, exactly like the App Catalog and Maps. Staged under
     # /usr/palm/ipkgs and installed to cryptofs on first boot, so Preware's OWN

@@ -235,6 +235,8 @@ m=$(md5sum /usr/bin/SmartKeyService 2>/dev/null | cut -d' ' -f1)
 [ -L /usr/palm/smartkey/skd/en.skd ] && P "7   SmartKey dictionaries live in cryptofs (symlinks on /)" || I "7   SmartKey dictionaries are on / (image before 3.3.0)"
 r=$( (luna-send -n 1 palm://com.palm.smartKey/search '{"query":"teh"}' </dev/null & p=$!; ( sleep 15; kill $p 2>/dev/null ) & wait $p) 2>/dev/null)
 echo "$r" | grep -q '"str": "the", "sp": true, "auto-accept": true' && P "7   SmartKey corrects teh -> the" || F "7   SmartKey search teh: ${r:-no answer}"
+# 3.3.0: the kernel carries the grainy-audio fix (WM8994 FLL relock, packages/uberkernel-audiotest)
+grep -q "wm8994fll" /proc/version && P "7   kernel has the grainy-audio fix" || F "7   kernel lacks the audio fix: $(cut -c1-90 /proc/version)"
 
 # Device Info account label (600070): "HP webOS Account" -> "webOS Account" across
 # every locale's view overrides. Counts the phrase in the VIEW files only -- the
