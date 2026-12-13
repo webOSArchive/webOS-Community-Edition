@@ -22,6 +22,7 @@ Decided by the user on 2026-12-13:
 | 6 | Charger banner: "Third Party Charger Detected" | system/ PowerdService.js (fc70f8e, 29fc778) | baked from 600123; test with a real non-HP charger |
 | 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | baked from 600123 (ipk rebuilt at 3.2.0) |
 | 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
+| 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | staged for the next bake (not in 600125); a preload installs on first boot only, so OTA devices need their own route |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See
