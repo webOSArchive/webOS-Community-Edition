@@ -16,5 +16,5 @@ swc_ecma_transforms_base = { version = "*", features = ["inline-helpers"] }
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+panic = "unwind"   # caught in main: an abort is a device crash report
 strip = true

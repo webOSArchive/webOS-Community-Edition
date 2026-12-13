@@ -797,9 +797,55 @@ fn run(input: &str) -> Result<String, String> {
     Ok(out)
 }
 
+const NAME: &str = "csslower";
+
+// A helper must never abort: on the device every abort is a SIGABRT and leaves an
+// rdxd crash report. The shim only needs exit status 1 ("can't lower this": it is
+// remembered and the original is used). So a panic unwinds and is caught here,
+// and the work runs on a thread with a big stack, because the parser and the
+// passes recurse and a stack overflow on deeply nested input would abort too.
+// The stack is virtual: only the pages touched cost memory.
+const STACK: usize = 256 << 20;
+
+// Nesting the parser could not survive even on the big stack (100000 fits,
+// 200000 overflows on the PC). Real scripts and sheets nest a few hundred deep.
+// Counted crudely over every bracket, strings and comments included: a false
+// alarm only means the input is passed through unlowered.
+const MAX_DEPTH: i64 = 20000;
+
+fn too_deep(src: &str) -> bool {
+    let (mut d, mut max) = (0i64, 0i64);
+    for b in src.bytes() {
+        match b {
+            b'(' | b'[' | b'{' => { d += 1; if d > max { max = d; } }
+            b')' | b']' | b'}' => d -= 1,
+            _ => {}
+        }
+    }
+    max > MAX_DEPTH
+}
+
 fn main() {
+    std::panic::set_hook(Box::new(|info| eprintln!("{}: panic: {}", NAME, info)));
+    let worker = std::thread::Builder::new().stack_size(STACK).spawn(|| {
+        // ESL_TEST_PANIC: panic on purpose, to check that it is caught (exit 1)
+        if std::env::var_os("ESL_TEST_PANIC").is_some() { panic!("ESL_TEST_PANIC"); }
+        real_main()
+    });
+    match worker.map(|w| w.join()) {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => std::process::exit(1),  // panicked: the hook printed why
+        Err(e) => { eprintln!("{}: no worker thread: {}", NAME, e); std::process::exit(1); }
+    }
+}
+
+fn real_main() {
     let mut src = String::new();
     if std::io::stdin().read_to_string(&mut src).is_err() { std::process::exit(1); }
+    if too_deep(&src) {
+        eprintln!("{}: nested deeper than {}", NAME, MAX_DEPTH);
+        std::process::exit(1);
+    }
     match run(&src) {
         Ok(out) => { let _ = std::io::stdout().write_all(out.as_bytes()); }
         Err(e) => { eprintln!("csslower: {}", e); std::process::exit(1); }

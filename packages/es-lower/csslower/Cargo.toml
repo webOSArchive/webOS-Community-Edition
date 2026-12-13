@@ -10,5 +10,5 @@ lightningcss = { version = "1.0.0-alpha.68", features = ["visitor"] }
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+panic = "unwind"   # caught in main: an abort is a device crash report
 strip = true

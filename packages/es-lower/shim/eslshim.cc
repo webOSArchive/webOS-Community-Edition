@@ -284,17 +284,18 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
         logf("known-bad %s", name.c_str());
         return false;
     }
-    std::string in = base + ".in", tmp = base + ".tmp";
+    std::string in = base + ".in", tmp = base + ".tmp", err = base + ".err";
     if (!write_file(in, src.data(), src.size())) return false;
     long t0 = now_ms();
     pid_t pid = fork();
     if (pid == 0) {
         int i = open(in.c_str(), O_RDONLY);
         int o = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        int nul = open("/dev/null", O_WRONLY);
+        // stderr kept: on failure its first line goes in the log
+        int e = open(err.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (i < 0 || o < 0) _exit(127);
         dup2(i, 0); dup2(o, 1);
-        if (nul >= 0) dup2(nul, 2);
+        if (e >= 0) dup2(e, 2);
         for (int fd = 3; fd < 1024; fd++) close(fd);
         execl(bin, bin, (char*)0);
         _exit(127);
@@ -317,7 +318,24 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
             usleep(5000);
         }
     }
-    unlink(in.c_str());
+    // the helper's reason, one line, for the log
+    std::string why;
+    if (!ok) {
+        std::string e;
+        if (read_file(err, e)) {
+            size_t nl = e.find('\n');
+            why = e.substr(0, std::min(nl, (size_t)240));
+        }
+        if (pid > 0 && WIFSIGNALED(status)) {
+            char sig[32];
+            snprintf(sig, sizeof sig, "signal %d%s", WTERMSIG(status), why.empty() ? "" : ": ");
+            why = sig + why;
+        }
+    }
+    unlink(err.c_str());
+    // debug: keep the failing input for a repro on the PC
+    if (!ok && debug_on && pid > 0) rename(in.c_str(), (base + ".failed" + ext).c_str());
+    else unlink(in.c_str());
     if (ok && read_file(tmp, out) && !out.empty()) {
         rename(tmp.c_str(), js.c_str());
         logf("lowered %s %lu->%lu %ldms", name.c_str(), (unsigned long)src.size(),
@@ -331,7 +349,8 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
         return false;
     }
     write_file(bad, "", 0);
-    logf("lower-failed %s %ldms", name.c_str(), now_ms() - t0);
+    logf("lower-failed %s %ldms%s%s", name.c_str(), now_ms() - t0,
+         why.empty() ? "" : " ", why.c_str());
     return false;
 }
 

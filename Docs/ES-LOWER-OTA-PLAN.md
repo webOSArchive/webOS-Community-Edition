@@ -15,7 +15,7 @@ works: [packages/es-lower/README.md](../packages/es-lower/README.md).
 | rootfs browser `source/Preferences.js`, `source/BrowserApp.js` | the **Modern Polyfills** toggle, below Enable JavaScript | edit |
 | `/media/cryptofs/eslower/` | the helpers (12 MB) and the cache (up to 48 MB), written on the device | — |
 
-Rootfs cost **3.8 MB** (the unpacked helpers would have been 19.4 MB, more than half
+Rootfs cost **4.3 MB** (the unpacked helpers would have been 19.4 MB, more than half
 of what a 4G TouchPad has free after the 3.2.0 OTA). Nothing goes in `/var` (62 MB, of
 which the dev builds' cache was quietly using a third).
 
@@ -122,11 +122,21 @@ or accept them with the toggle as the way out.
      for BrowserServer).
 2. **The three regressions** above (weather.gov, apple.com, homedepot.com): fix or
    accept.
-3. **`eslower` panics leave crash reports.** SWC panicked on a few site scripts
-   during the A/B: `RDXD19`–`21` "eslower SIGABRT" under `/var/log/reports/librdx`.
-   Each case is handled (the script stays unlowered and is remembered), but users
-   shouldn't collect crash reports for it. Build with `panic = "unwind"` and catch it
-   in `main` (exit 1).
+3. ~~**Helper aborts leave crash reports.**~~ Fixed 2026-12-12. Five
+   "eslower SIGABRT" reports (`RDXD16`–`21`) came from the A/B: the helpers were
+   built with `panic = "abort"`, so every panic became a SIGABRT for rdxd. Now:
+   - both helpers build with `panic = "unwind"`, catch the panic and exit 1;
+   - the work runs on a 256 MB-stack thread (virtual, so it costs only the pages
+     touched), and input nested deeper than 20000 is refused up front, because a
+     stack overflow can't be caught;
+   - the shim logs the helper's stderr, one line, after `lower-failed`, and with
+     `debug` on it keeps the failing input as `cache/<key>.failed.js` (or `.css`).
+
+   Checked on device C: forced panics in both helpers, a 200000-deep input, and a
+   page with a syntax error each give exit 1 and no new report (5 before, 5 after).
+   A 20000-deep input still lowers, in 0.24 s. The scripts that aborted in the A/B
+   lower cleanly today, so the reason for those aborts is lost; the next one will
+   be in the log. Cost: `/` grows from 3.8 to 4.3 MB (unwind tables).
 4. **Test-plan entries** for TEST-PLAN.md, below, for the user to merge (that file
    is edited alongside).
 5. **KNOWN-ISSUES / release notes:** what stays unsupported. CSS Grid (falls back to
