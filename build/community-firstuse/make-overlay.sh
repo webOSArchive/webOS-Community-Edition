@@ -153,6 +153,11 @@ echo "   patched $APP/source/tnc/Palm.js"
 echo "   patched $APP/source/language/Language.js"
 (cd "$R/usr/palm/applications" && patch -p1 -s -f) < "$HERE/oobe/StartOver-oobe.patch"
 echo "   patched $APP/source/signin/StartOver.js"
+# Show/Hide on the five password fields (Enyo PasswordInput revealable, CE 3.3.0's
+# framework patch 0018). Same events and value as the Input they replace, and
+# PasswordInput keeps the keyboard from correcting or learning the password.
+(cd "$R/usr/palm/applications" && patch -p1 -s -f) < "$HERE/oobe/Signin-oobe.patch"
+echo "   patched $APP/source/signin/Signin.js"
 cp "$HERE/oobe/config.js" "$R/$APP/config.js"   # trimmed OOBE card list
 # NB: grep for the actual call, not "markFirstUseDone" — that string now survives
 # only in a comment, so the old guard proved nothing and would have broken on a
@@ -184,6 +189,8 @@ grep -q "palmErrorSkip" "$R/$APP/source/tnc/Palm.js" \
     || { echo "ERROR: Skip missing from the terms error popup (Palm.js)" >&2; exit 1; }
 grep -q "wosaTermsTimer" "$R/$APP/source/tnc/Palm.js" \
     || { echo "ERROR: terms request timeout missing (Palm.js)" >&2; exit 1; }
+[ "$(grep -c 'kind: "PasswordInput", revealable: true' "$R/$APP/source/signin/Signin.js")" = 5 ] \
+    || { echo "ERROR: Show/Hide missing from a password field (Signin.js)" >&2; exit 1; }
 
 # Syntax-check every JS file we patch. These are hand-written diffs against an
 # app we do not own; a bad hunk produces valid-looking JS that only fails when
@@ -193,11 +200,12 @@ if [ -n "$JSCHECK" ]; then
     for f in "$R/$APP/FirstUse.js" "$R/$APP/config.js" \
              "$R/$APP/source/tnc/Palm.js" \
              "$R/$APP/source/language/Language.js" \
-             "$R/$APP/source/signin/StartOver.js"; do
+             "$R/$APP/source/signin/StartOver.js" \
+             "$R/$APP/source/signin/Signin.js"; do
         "$JSCHECK" --check "$f" \
             || { echo "ERROR: $f is not valid JavaScript after patching" >&2; exit 1; }
     done
-    echo "   syntax-checked 5 patched JS files"
+    echo "   syntax-checked 6 patched JS files"
 elif [ "${CE_SKIP_JS_CHECK:-0}" = "1" ]; then
     echo "   WARNING: node not found, JS syntax check SKIPPED (CE_SKIP_JS_CHECK=1)" >&2
 else

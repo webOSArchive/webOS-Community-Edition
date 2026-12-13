@@ -1,0 +1,42 @@
+--- a/com.palm.app.firstuse/source/signin/Signin.js	2026-12-13 13:22:53.007498084 -0500
++++ b/com.palm.app.firstuse/source/signin/Signin.js	2026-12-13 13:22:53.008329794 -0500
+@@ -156,7 +156,7 @@
+ 									]},
+ 									{kind: "Control", className: "form-row", components: [
+ 										{content: label_field_password, className: "label"},
+-										{name: "signInPassword", kind: "Input", inputType: "password", oninput: "signInPasswordOnInput", onkeydown: "signInPasswordOnKeyPress", onblur: "signInPasswordOnBlur", onchange: "signInPasswordOnChange", changeOnKeypress: false, className: "field", hint: "", disabled: false},
++										{name: "signInPassword", kind: "PasswordInput", revealable: true, oninput: "signInPasswordOnInput", onkeydown: "signInPasswordOnKeyPress", onblur: "signInPasswordOnBlur", onchange: "signInPasswordOnChange", changeOnKeypress: false, className: "field", hint: "", disabled: false},
+ 										{name: "signInPasswordLengthText", content: label_error_passwordLengthText, className: "message", showing: false},
+ 									]},								
+ 									{name: "invalidSignInPassword", content: label_error_invalidSignInPassword, className: "message", showing: false},
+@@ -197,12 +197,12 @@
+ 									]},
+ 									{kind: "Control", className: "form-row", components: [
+ 										{content: label_field_password, className: "label"},
+-										{name: "createPassword", kind: "Input", inputType: "password", hint: "", className: "field", onkeydown: "createPasswordOnKeyPress", onblur:"createPasswordOnBlur",oninput: "createPasswordOnInput", onchange: "createPasswordOnChange", changeOnKeypress: false},
++										{name: "createPassword", kind: "PasswordInput", revealable: true, hint: "", className: "field", onkeydown: "createPasswordOnKeyPress", onblur:"createPasswordOnBlur",oninput: "createPasswordOnInput", onchange: "createPasswordOnChange", changeOnKeypress: false},
+ 										{name: "passwordLengthText", content: label_error_passwordLengthText, className: "message", showing: false},
+ 									]},
+ 									{kind: "Control", className: "form-row", components: [
+ 										{content: label_field_confirmPassword, className: "label"},
+-										{name: "createPasswordConfirm", kind: "Input", inputType: "password", hint: "", className: "field", oninput: "createPasswordConfirmOnInput", onkeydown: "createPasswordConfirmOnKeyPress", onblur:"createPasswordConfirmOnBlur", onchange: "createPasswordConfirmOnChange", changeOnKeypress: false,},
++										{name: "createPasswordConfirm", kind: "PasswordInput", revealable: true, hint: "", className: "field", oninput: "createPasswordConfirmOnInput", onkeydown: "createPasswordConfirmOnKeyPress", onblur:"createPasswordConfirmOnBlur", onchange: "createPasswordConfirmOnChange", changeOnKeypress: false,},
+ 										{name: "passwordConfirmText", content: label_error_passwordMismatchText, className: "message", showing: false},
+ 									]},
+ 									// webOS Archive: security question dropped — the server never stored
+@@ -337,13 +337,13 @@
+ 					
+ 					{kind: enyo.VFlexBox, align: 'start', pack:'justify', className: "form-row", components: [
+ 						{content: label_field_password, className: "label"},
+-						{name: "newPasswordInput", kind: "Input", inputType: "password", onblur: "newPasswordInputOnBlur", onfocus: "newPasswordInputOnFocus", onchange: "newPasswordInputOnChange", oninput: "newPasswordInputOnInput", onkeydown: "newPasswordInputOnKeyPress", changeOnKeypress: false, className: "field", hint: "", value: ""},
++						{name: "newPasswordInput", kind: "PasswordInput", revealable: true, onblur: "newPasswordInputOnBlur", onfocus: "newPasswordInputOnFocus", onchange: "newPasswordInputOnChange", oninput: "newPasswordInputOnInput", onkeydown: "newPasswordInputOnKeyPress", changeOnKeypress: false, className: "field", hint: "", value: ""},
+ 						{name: "pwdLengthText", content: label_error_passwordLengthText, className: "message", showing: false},
+ 					]},	
+ 					
+ 					{kind: enyo.VFlexBox, align: 'start', pack:'justify', className: "form-row", components: [
+ 						{content: label_field_verifyPassword, className: "label"},
+-						{name: "newConfirmPasswordInput", kind: "Input", inputType: "password", onkeydown: "newConfirmPasswordInputOnKeyPress", onblur: "newConfirmPasswordInputOnBlur", onfocus: "newConfirmPasswordInputOnFocus", onchange: "newConfirmPasswordInputOnChange", oninput: "newConfirmPasswordInputOnInput", changeOnKeypress: false, className: "field", hint: "", value: ""},
++						{name: "newConfirmPasswordInput", kind: "PasswordInput", revealable: true, onkeydown: "newConfirmPasswordInputOnKeyPress", onblur: "newConfirmPasswordInputOnBlur", onfocus: "newConfirmPasswordInputOnFocus", onchange: "newConfirmPasswordInputOnChange", oninput: "newConfirmPasswordInputOnInput", changeOnKeypress: false, className: "field", hint: "", value: ""},
+ 						{name: "confirmPwdDontMatchText", content: label_error_passwordMismatchText, className: "message", showing: false},
+ 					]},
+ 					{name: "signInWithPwdButton", kind: "Button", className: "enyo-button-dark", flex: 1, caption: label_button_signIn, onclick: "signInWithPassword", disabled: true},
