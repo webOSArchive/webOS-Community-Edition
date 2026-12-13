@@ -28,6 +28,7 @@ var CE_CREDITS = [
 	"ILovePeaches",
 	"jlamb",
 	"LegoBatman",
+	"*MAGQ*",
 	"mazzinia",
 	"misj",
 	"Mustacheboyo",
