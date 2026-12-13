@@ -305,6 +305,7 @@ enyo.kind({
                       }, {
                         name : "passwordInput",
                         kind : "PasswordInput",
+                        revealable : true,
                         hint : $L("Password...")
                       }
                   ]

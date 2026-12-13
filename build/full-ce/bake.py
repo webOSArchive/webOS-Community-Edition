@@ -4821,7 +4821,8 @@ def main():
     for rel in ENYO_REVEAL_FILES:
         src = os.path.join(SYSTEM, rel)
         data = open(src, "rb").read()
-        if rel.endswith(".js") and b"revealable" not in data:
+        want = b"PasswordInput.css" if rel.endswith("depends.js") else b"revealable"
+        if rel.endswith(".js") and want not in data:
             sys.exit(f"ERROR: system/{rel} does not carry the Show/Hide change")
         wcopy(rel, src, 0o644)
 
