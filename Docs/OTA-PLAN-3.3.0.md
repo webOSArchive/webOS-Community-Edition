@@ -44,6 +44,9 @@ Origins: **600121** (3.2.0, every OTA'd and freshly flashed device) and the AT&T
 image **600122** (its own bake and payload). Older origins (070, 105, 120) go
 through 121 first unless the user wants direct routes again.
 
+**AT&T (user, 2026-12-13): no AT&T bake until the Wi-Fi image is 100% done and
+tested.** Wi-Fi test image: 600125 (`webosdoctorp330hstnh-ce-600125.jar`).
+
 ## 3. Per-item packaging notes
 
 ### 3.1 es-lower
