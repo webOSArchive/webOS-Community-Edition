@@ -1,0 +1,12 @@
+# ce-eslower-seed — webOS CE: unpack es-lower (modern JavaScript and CSS for the
+# browser) from its rootfs seed into /media/cryptofs/eslower. Every boot; cheap
+# when current. Same three triggers as ce-cryptofs-seed, for the same reasons.
+start on stopped finish
+start on first-use-finished
+start on started LunaSysMgr
+
+console none
+
+script
+    exec /bin/sh /usr/palm/eslower/seed.sh
+end script

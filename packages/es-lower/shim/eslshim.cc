@@ -6,12 +6,17 @@
 // cached by SHA-256 of the source; sources eslower can't lower are remembered too.
 // Once per page context the polyfill bundle runs before the page's first script.
 //
-// Paths (env overrides for development):
-//   ESL_BIN      helper          default /usr/palm/eslower/eslower
-//   ESL_POLY     polyfill file   default /usr/palm/eslower/polyfill.js
-//   ESL_CACHE    cache dir       default /var/cache/eslower
-//   ESL_LOG      log file        default <cache dir>/eslower.log ("" = off)
-// BrowserServer runs as uid 1000: its upstart job creates the cache dir for it.
+// Everything but this .so lives in cryptofs, unpacked there from a seed on the
+// rootfs by the ce-eslower-seed job (see packages/es-lower/README.md):
+//   ESL_HOME     /media/cryptofs/eslower: eslower, csslower, polyfill.js
+//                cache/   lowered scripts and sheets (owned by luna, uid 1000)
+//                eslower.log   what was lowered or failed (small, rotated)
+//                off      present: pass everything through
+//                cssoff   present: pass stylesheets through
+//                debug    present when BrowserServer starts: log uncaught page
+//                         errors with stack traces too
+// A missing helper (cryptofs not mounted yet, USB drive mode, package removed)
+// means pass-through, never a remembered failure.
 
 #include <v8.h>
 #include <dlfcn.h>
@@ -31,6 +36,7 @@
 #include <sys/mman.h>
 #include <string>
 #include <vector>
+#include <map>
 
 #include "sha256.h"
 
@@ -47,8 +53,11 @@ static const char* log_path;
 static std::string poly_src;
 static bool poly_loaded;
 static const size_t MAX_SRC = 8 * 1024 * 1024;
-static const long CACHE_CAP = 24L * 1024 * 1024;
-static const int HELPER_TIMEOUT_MS = 60000;
+static const long CACHE_CAP = 48L * 1024 * 1024;
+static const int JS_TIMEOUT_MS = 30000;      // ~6 MB of script; the page waits meanwhile
+static const int CSS_TIMEOUT_MS = 5000;      // GitHub's largest sheet (836 KB) takes 0.8 s
+static const char* home_dir;
+static bool debug_on;
 
 static const char* envor(const char* k, const char* d) {
     const char* v = getenv(k);
@@ -64,7 +73,7 @@ static long now_ms() {
 static void logf(const char* fmt, ...) {
     if (!log_path || !*log_path) return;
     struct stat st;
-    if (stat(log_path, &st) == 0 && st.st_size > 512 * 1024) {   // keep the newest half-ish
+    if (stat(log_path, &st) == 0 && st.st_size > 128 * 1024) {   // keep the newest half-ish
         std::string old = std::string(log_path) + ".1";
         rename(log_path, old.c_str());
     }
@@ -115,21 +124,23 @@ static void on_message(Handle<Message> m, Handle<Value>) {
 
 // /var/cache/eslower/off present: pass everything through untouched (A/B and kill switch).
 static bool switched_off() {
-    std::string p = std::string(cache_dir) + "/off";
-    return exists(p);
+    return exists(std::string(home_dir) + "/off");
 }
 
 static const char* css_bin_path;
 
 static void cfg_init() {
     if (cache_dir) return;
-    bin_path = envor("ESL_BIN", "/usr/palm/eslower/eslower");
-    css_bin_path = envor("ESL_CSSBIN", "/usr/palm/eslower/csslower");
-    poly_path = envor("ESL_POLY", "/usr/palm/eslower/polyfill.js");
-    cache_dir = envor("ESL_CACHE", "/var/cache/eslower");
-    static std::string dflt_log = std::string(cache_dir) + "/eslower.log";
-    log_path = envor("ESL_LOG", dflt_log.c_str());
+    home_dir = envor("ESL_HOME", "/media/cryptofs/eslower");
+    static std::string h(home_dir), b = h + "/eslower", c = h + "/csslower", p = h + "/polyfill.js",
+                       cd = h + "/cache", lg = h + "/eslower.log";
+    bin_path = b.c_str();
+    css_bin_path = c.c_str();
+    poly_path = p.c_str();
+    cache_dir = cd.c_str();
+    log_path = lg.c_str();
     mkdir(cache_dir, 0755);
+    debug_on = exists(h + "/debug");
 }
 
 static void init() {
@@ -137,8 +148,10 @@ static void init() {
     cfg_init();
     real_compile = (CompileFn)dlsym(RTLD_NEXT,
         "_ZN2v86Script7CompileENS_6HandleINS_6StringEEEPNS_12ScriptOriginEPNS_10ScriptDataES3_");
-    V8::AddMessageListener(on_message);
-    V8::SetCaptureStackTraceForUncaughtExceptions(true, 6);
+    if (debug_on) {
+        V8::AddMessageListener(on_message);
+        V8::SetCaptureStackTraceForUncaughtExceptions(true, 6);
+    }
     logf("eslshim loaded in pid %d", (int)getpid());
 }
 
@@ -197,7 +210,8 @@ static void trim_cache() {
 // Run helper `bin` over src, through the cache (<sha256><ext>). Returns true with out
 // filled, false if it can't be lowered (remembered in <sha256><ext>.bad).
 static bool lower_with(const char* bin, const char* ext, const std::string& src,
-                       const std::string& name, std::string& out) {
+                       const std::string& name, std::string& out, int timeout_ms) {
+    if (access(bin, X_OK) != 0) return false;   // not unpacked / not mounted: no verdict
     // the helper's size and mtime are part of the key: a new helper, fresh results
     char hex[65];
     struct stat bs;
@@ -235,15 +249,15 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
         _exit(127);
     }
     bool ok = false;
+    int status = 0;
     if (pid > 0) {
-        int status = 0;
         for (;;) {
             pid_t r = waitpid(pid, &status, WNOHANG);
             if (r == pid) { ok = WIFEXITED(status) && WEXITSTATUS(status) == 0; break; }
             if (r < 0 && errno == ECHILD) {     // SIGCHLD ignored: no status to read
                 ok = false; break;
             }
-            if (now_ms() - t0 > HELPER_TIMEOUT_MS) {
+            if (now_ms() - t0 > timeout_ms) {
                 kill(pid, SIGKILL);
                 waitpid(pid, &status, 0);
                 logf("timeout %s", name.c_str());
@@ -261,13 +275,17 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
         return true;
     }
     unlink(tmp.c_str());
+    if (pid <= 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 127)) {   // couldn't run it
+        logf("helper-unavailable %s", name.c_str());
+        return false;
+    }
     write_file(bad, "", 0);
     logf("lower-failed %s %ldms", name.c_str(), now_ms() - t0);
     return false;
 }
 
 static bool lower(const std::string& src, const std::string& name, std::string& out) {
-    return lower_with(bin_path, ".js", src, name, out);
+    return lower_with(bin_path, ".js", src, name, out, JS_TIMEOUT_MS);
 }
 
 static std::string origin_name(ScriptOrigin* origin) {
@@ -284,12 +302,14 @@ static void ensure_polyfills() {
     Local<Object> g = Context::GetCurrent()->Global();
     Local<String> flag = String::New("__eslPoly");
     if (g->Has(flag)) return;
-    if (!poly_loaded) {
-        poly_loaded = true;
-        if (!read_file(poly_path, poly_src)) { poly_src.clear(); logf("no polyfill file %s", poly_path); }
+    static long poly_tried;
+    if (!poly_loaded && now_ms() - poly_tried > 10000) {   // cryptofs may not be up yet
+        poly_tried = now_ms();
+        if (read_file(poly_path, poly_src) && !poly_src.empty()) poly_loaded = true;
+        else poly_src.clear();
     }
+    if (poly_src.empty()) return;          // try again in a later context
     g->Set(flag, True(), DontEnum);
-    if (poly_src.empty()) return;
     TryCatch tc;
     ScriptOrigin o(String::New("eslower:polyfill.js"));
     Local<Script> s = real_compile(String::New(poly_src.data(), poly_src.size()), &o, 0, Handle<String>());
@@ -297,14 +317,6 @@ static void ensure_polyfills() {
     if (tc.HasCaught()) {
         String::Utf8Value m(tc.Exception());
         logf("polyfill threw: %s", *m ? *m : "?");
-    }
-    // debugging: <cache>/probe.js, if present, runs in every page after the polyfills
-    std::string probe;
-    if (read_file(std::string(cache_dir) + "/probe.js", probe) && !probe.empty()) {
-        TryCatch tp;
-        ScriptOrigin po(String::New("eslower:probe.js"));
-        Local<Script> ps = real_compile(String::New(probe.data(), probe.size()), &po, 0, Handle<String>());
-        if (!ps.IsEmpty()) ps->Run();
     }
 }
 
@@ -405,8 +417,6 @@ static std::string sheet_origin(void* sheet) {
     WTFStringImpl* impl = (WTFStringImpl*)buf[0];
     if (impl && impl->length < 4096) utf16_to_utf8(impl->data, impl->length, u);
     wtf_kurl_dtor(buf);
-    if (exists(std::string(cache_dir) + "/cssdebug"))
-        logf("css origin: impl=%p len=%u url=%.120s", impl, impl ? impl->length : 0, u.c_str());
     size_t p = u.find("://");
     if (p == std::string::npos) return u.substr(0, u.find(':'));
     size_t e = u.find('/', p + 3);
@@ -415,7 +425,11 @@ static std::string sheet_origin(void* sheet) {
 
 // Global custom properties (:root etc.) a site's sheets defined, handed to its later
 // sheets: var() in one file often refers to another. Kept per origin, in memory.
-struct CssCtx { std::string text; std::vector<std::string> seen; };
+// Global custom properties (:root etc.) each origin's sheets defined: var() in one
+// file often refers to another. Per origin, in memory, name -> "--name:value".
+// A sheet gets only the ones it uses (and those they use), sorted, so its input,
+// and with it its cache entry, stays the same from visit to visit.
+struct CssCtx { std::map<std::string, std::string> vars; };
 static std::vector<std::pair<std::string, CssCtx> > css_ctx;
 static const char* CSS_SRC_MARK = "\n/*@@eslsrc@@*/\n";
 static const char* CSS_VARS_MARK = "\n/*@@eslvars@@*/\n";
@@ -431,40 +445,88 @@ static CssCtx& ctx_for(const std::string& origin) {
     return css_ctx.back().second;
 }
 
+static bool ident_ch(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        || (unsigned char)c >= 0x80;
+}
+
+// names in "var(--x" references
+static void var_refs(const std::string& s, std::vector<std::string>& out) {
+    for (size_t i = s.find("var("); i != std::string::npos; i = s.find("var(", i + 4)) {
+        size_t j = i + 4;
+        while (j < s.size() && (s[j] == ' ' || s[j] == '\n' || s[j] == '\t')) j++;
+        if (j + 1 >= s.size() || s[j] != '-' || s[j + 1] != '-') continue;
+        size_t k = j;
+        while (k < s.size() && ident_ch(s[k])) k++;
+        out.push_back(s.substr(j, k - j));
+    }
+}
+
+// ":root{--a:v;--b:v}" (csslower's trailer) into the map
+static void ctx_add(CssCtx& cx, const std::string& t) {
+    size_t a = t.find('{'), b = t.rfind('}');
+    if (a == std::string::npos || b == std::string::npos || b <= a) return;
+    int depth = 0; size_t st = a + 1;
+    for (size_t i = a + 1; i <= b; i++) {
+        char c = t[i];
+        if (c == '(' || c == '[') depth++;
+        else if (c == ')' || c == ']') depth--;
+        else if ((c == ';' && depth == 0) || i == b) {
+            std::string d = t.substr(st, i - st);
+            size_t colon = d.find(':');
+            if (colon != std::string::npos && d.compare(0, 2, "--") == 0 && cx.vars.size() < 20000)
+                cx.vars[d.substr(0, colon)] = d;
+            st = i + 1;
+        }
+    }
+}
+
+static std::string ctx_text(const CssCtx& cx, const std::string& src) {
+    std::vector<std::string> todo;
+    var_refs(src, todo);
+    std::map<std::string, std::string> pick;
+    while (!todo.empty()) {
+        std::string n = todo.back(); todo.pop_back();
+        if (pick.count(n)) continue;
+        std::map<std::string, std::string>::const_iterator it = cx.vars.find(n);
+        if (it == cx.vars.end()) continue;
+        pick[n] = it->second;
+        var_refs(it->second, todo);
+    }
+    if (pick.empty()) return "";
+    std::string t = ":root{";
+    for (std::map<std::string, std::string>::iterator it = pick.begin(); it != pick.end(); ++it) {
+        if (t.size() > 6) t += ';';
+        t += it->second;
+    }
+    return t + "}";
+}
+
 static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, int line, void* map) {
     if (css_depth || !str || !str->impl || !str->impl->length || switched_off()
-        || exists(std::string(cache_dir) + "/cssoff")) {
+        || exists(std::string(home_dir) + "/cssoff")) {
         orig_parse_sheet(parser, sheet, str, line, map);
         return;
     }
     css_depth++;
     std::string src, out;
     utf16_to_utf8(str->impl->data, str->impl->length, src);
-    bool test = exists(std::string(cache_dir) + "/csstest");
     bool ok = false;
-    if (test) { out = src + "\nbody{border:12px solid #f0f !important}\n"; ok = true; }
-    else if (exists(css_bin_path) && src.size() <= MAX_SRC) {
+    if (src.size() <= MAX_SRC) {
         std::string origin = sheet_origin(sheet);
         CssCtx& cx = ctx_for(origin);
         char nm[300]; snprintf(nm, sizeof nm, "css %.200s (%lu)", origin.c_str(), (unsigned long)src.size());
-        bool uses_vars = src.find("var(") != std::string::npos;
-        std::string in = uses_vars && !cx.text.empty() ? cx.text + CSS_SRC_MARK + src : src;
-        ok = lower_with(css_bin_path, ".css", in, nm, out);
+        std::string ctx = ctx_text(cx, src);
+        std::string in = ctx.empty() ? src : ctx + CSS_SRC_MARK + src;
+        ok = lower_with(css_bin_path, ".css", in, nm, out, CSS_TIMEOUT_MS);
         if (ok) {
             size_t vm = out.find(CSS_VARS_MARK);
             if (vm != std::string::npos) {
-                char hex[65];
-                sha256_hex((const unsigned char*)src.data(), src.size(), hex);
-                bool seen = false;
-                for (size_t i = 0; i < cx.seen.size(); i++) if (cx.seen[i] == hex) seen = true;
-                if (!seen && cx.text.size() < 512 * 1024) {
-                    cx.seen.push_back(hex);
-                    cx.text += out.substr(vm + strlen(CSS_VARS_MARK));
-                }
+                ctx_add(cx, out.substr(vm + strlen(CSS_VARS_MARK)));
                 out.resize(vm);
             }
         }
-    } else logf("css %lu bytes (no csslower)", (unsigned long)src.size());
+    }
     WTFString ns = { 0 };
     if (ok) wtf_from_utf8(&ns, out.data(), out.size());
     if (ns.impl) {

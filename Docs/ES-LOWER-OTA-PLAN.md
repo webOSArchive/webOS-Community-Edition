@@ -1,0 +1,125 @@
+# es-lower in 3.3.0: the OTA plan
+
+Status 2026-12-12: **packaged and wired into the bake; not baked.** Everything below
+"Done" was run on test TouchPad C (c37f7a34, CE 3.2.0). What es-lower is and how it
+works: [packages/es-lower/README.md](../packages/es-lower/README.md).
+
+## What ships
+
+| Where | What | Size |
+|---|---|---|
+| rootfs `/usr/lib/eslshim.so` | the shim, added to BrowserServer's `LD_PRELOAD` | 43 KB |
+| rootfs `/usr/palm/eslower/seed/` | eslower, csslower, polyfill.js, xz-compressed; MD5SUMS; VERSION (content hash) | 3.6 MB |
+| rootfs `/usr/palm/eslower/seed.sh`, `/etc/event.d/ce-eslower-seed` | the boot job that unpacks the seed into cryptofs | 3 KB |
+| rootfs `/etc/event.d/browserserver` | stock job, `LD_PRELOAD` gains `/usr/lib/eslshim.so` | edit |
+| `/media/cryptofs/eslower/` | the helpers (12 MB) and the cache (up to 48 MB), written on the device | — |
+
+Rootfs cost **3.8 MB** (the unpacked helpers would have been 19.4 MB, more than half
+of what a 4G TouchPad has free after the 3.2.0 OTA). Nothing goes in `/var` (62 MB, of
+which the dev builds' cache was quietly using a third).
+
+Source of truth: `packages/es-lower/prebuilt/` (the output of `package/make-seed.sh`,
+committed, like `packages/smartkey/prebuilt/`). `bake.py` tier "es-lower" (7c) copies
+it and edits the job; the stock job is pre-read, and the edit fails the bake if the
+`LD_PRELOAD` anchor ever changes. The same tier serves the AT&T image.
+
+## How it reaches a device
+
+| Path | What happens |
+|---|---|
+| OTA 3.2.0 → 3.3.0 | `make-payload.py` diffs the images, so the five files and the job edit ride in the payload like any rootfs change. Nothing in `ce-ota-finish` changes. First boot on 3.3.0: `ce-eslower-seed` finds no copy in cryptofs and unpacks it |
+| Doctor flash | the same files are in the image; the first boot unpacks |
+| Full Erase | wipes cryptofs; the next boot unpacks again from the rootfs seed |
+| Later OTA with new helpers | new seed, new VERSION; the next boot replaces the helpers (by rename) and drops the old cache |
+| Cryptofs away (USB drive mode, or before it is writable on boot) | the shim passes pages through untouched and records nothing as failed |
+
+The job runs on the same three triggers as `ce-cryptofs-seed` (`stopped finish`,
+`first-use-finished`, `started LunaSysMgr`). It probes for a real write, because
+cryptofs is listed in `/proc/mounts` ~100 s before it accepts one. It checks MD5SUMS
+before writing VERSION and logs to `/var/log/ce-eslower-seed.log`. When the copy is
+current it costs 50 ms.
+
+## Done (device C)
+
+- **Layout as shipped**, installed by `tools/install-dev.sh` from the same
+  `make-seed.sh` output: the seed unpacked and verified, and `/` went from 43 to 59 MB
+  free after the dev-only files came off it.
+- **Boot path:** real reboot with `/media/cryptofs/eslower` deleted. The job waited
+  for cryptofs, unpacked and verified everything, 40 s from start to finish.
+- **Self-heal:** helpers deleted with VERSION left in place; the next run noticed and
+  unpacked.
+- **Pass-through:** helpers missing. The test page and GitHub loaded, BrowserServer
+  stayed up, no cache entries and no remembered failures.
+- **Device xz:** `/usr/bin/xz` turned out to be xz-embedded's mini decoder (stdin to
+  stdout, no options, CRC32 only, preallocated dictionary). The seed is made with
+  `--check=crc32 --lzma2=dict=1MiB`. A normal `.xz` reads as "File is corrupt" there.
+- **Size:** helpers built `opt-level = "s"`. eslower went from 15.8 to 9.0 MB with the
+  same output and speed. `"z"` was 7.6 MB but 30% slower.
+- **Shipped behaviour:**
+  - the `probe.js` hook is gone: any file in a luna-writable directory would have run
+    in every page;
+  - the `csstest` and `cssdebug` hooks are gone;
+  - uncaught-error logging and stack capture only with a `debug` file present;
+  - log capped at 128 KB;
+  - helper limits of 5 s per stylesheet and 30 s per script (was 60 s for both);
+  - CSS cache keys no longer churn between visits.
+- **Test page:** syntax-and-apis.html all PASS on the shipped layout. BBC and GitHub
+  render as before.
+- **Bake check:** the bake now refuses a libWebKitLuna whose bytes at the hook's
+  offsets differ from what the shim expects (offsets read from `eslshim.cc`). Without
+  it, a rebuilt WebKit would turn CSS lowering off silently.
+
+## Before the 3.3.0 bake
+
+1. **Regression pass on the device** (nothing is proven until these are looked at):
+   - 16-site A/B, CSS on vs off: running; results go in the README;
+   - the three stock apps with a web view, which all go through BrowserServer: the
+     browser, **Help** (articles), and **System Updates** (its release-notes view: the
+     OTA path itself);
+   - third-party web-view apps, Atlas first; the user to name the rest;
+   - one session of ordinary browsing for crashes (`/var/log/messages`, rdxd reports
+     for BrowserServer).
+2. **The user's call: is a file the only off switch?** Today it is
+   `/media/cryptofs/eslower/off`. A user hurt by one site has no way out without a
+   shell. Options: ship as is and document it; or a toggle in the browser's
+   Preferences scene (com.palm.app.browser is already a CE-edited app; the toggle
+   writes or removes the file). Recommendation: the toggle, small and self-contained.
+3. **Test-plan entries** for TEST-PLAN.md, below, for the user to merge (that file
+   is edited alongside).
+4. **KNOWN-ISSUES / release notes:** what stays unsupported. CSS Grid (falls back to
+   block flow), `:has()`, `@container`, Proxy-based frameworks (Vue 3, Alpine 3),
+   Intl, `window.crypto`. Very heavy sites (The Verge) are slow. The first visit to a
+   site pays for lowering: GitHub ~3.6 s, then cached.
+5. **The OpenSSL ClientHello change** (OpenSSL-legacyWebOS eded911) is a separate
+   item: still waiting on the app list (FeedSpider 2, Plex, MeTube, the video
+   player) if it is to ride the same OTA.
+
+## Proposed TEST-PLAN.md entries
+
+- Fresh flash: after OOBE, `/var/log/ce-eslower-seed.log` ends "unpacked <hash>";
+  `/media/cryptofs/eslower` holds eslower, csslower, polyfill.js, VERSION.
+- OTA from 3.2.0: the same on the first boot after the update.
+- Full Erase: the same on the next boot.
+- Browser: the test page (packages/es-lower/tests/syntax-and-apis.html) all PASS;
+  github.com repo page styled (horizontal nav, file list in a box, README styled).
+- USB drive mode with a browser card open: browsing continues unlowered; leaving USB
+  mode, lowering resumes without a restart.
+- `touch /media/cryptofs/eslower/off`: pages behave as on 3.2.0. Remove it: lowering
+  is back.
+- Help and System Updates' release notes display normally.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| A lowered page is worse than the unlowered one | The A/B shows which sites do better or worse. The off switch covers the rest; per-site exceptions are a later option |
+| The hook crashes BrowserServer on some page | The job respawns. A shim fault would repeat on that page: the off switch. A hotpatch OTA can drop the `LD_PRELOAD` entry |
+| cryptofs is world-writable (mode 777, no owners) | Same trust as every installed app, which also live there and run with more privilege. The helpers only ever read page text and write CSS/JS |
+| First visit is slow on heavy sites | Limits of 5 s per stylesheet and 30 s per script, then the original is used and remembered. Cached visits are fast |
+| A later WebKit change moves the hook | The bake check stops the build |
+
+## Not in 3.3.0
+
+CSS Grid translation for simple track lists (GitHub's file list and sidebar), the
+GitHub zoom-out, a static libWebKitLuna patch in place of the load-time one, the
+double script compile, and keeping failing inputs for debugging.

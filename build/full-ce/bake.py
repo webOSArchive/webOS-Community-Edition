@@ -88,6 +88,7 @@ import os
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import tarfile
 import tempfile
@@ -226,6 +227,9 @@ def inputs_stamp():
                 "build/full-ce/deviceinfo/about/ce-about-moon.png") + tuple(
                     os.path.relpath(os.path.join(dp, fn), PROJ)
                     for dp, _, fns in sorted(os.walk(os.path.join(PROJ, "packages", "smartkey", "prebuilt")))
+                    for fn in sorted(fns)) + tuple(
+                    os.path.relpath(os.path.join(dp, fn), PROJ)
+                    for dp, _, fns in sorted(os.walk(os.path.join(PROJ, "packages", "es-lower", "prebuilt")))
                     for fn in sorted(fns)) + tuple(
                     "packages/ce-emoji/images/72/" + n for n in sorted(
                         os.listdir(os.path.join(PROJ, "packages", "ce-emoji", "images", "72")))):
@@ -1068,6 +1072,8 @@ def main():
         "./usr/palm/ipkgs/manifest.json",
         # the browser's own search fallback (see the search-engine tier)
         "./usr/palm/applications/com.palm.app.browser/source/URLSearch.js",
+        # BrowserServer's job: es-lower's shim joins its LD_PRELOAD
+        "./etc/event.d/browserserver",
     ], prefixes=[TRUSTED_PFX, SYSMGR_L10N_PFX, USEARCH_PFX])
 
     def sdata(name):
@@ -1247,6 +1253,25 @@ def main():
             if rel == "README.md":
                 continue
             wcopy(rel, full, 0o750 if rel == "usr/bin/SmartKeyService" else 0o644)
+    # 7c) es-lower: modern JavaScript and CSS for the browser (packages/es-lower).
+    # The rootfs gets only the shim and an xz seed (~3.6 MB); ce-eslower-seed
+    # unpacks the helpers into /media/cryptofs/eslower every boot unless current.
+    log("tier: es-lower (browser JavaScript/CSS lowering)")
+    esl_root = os.path.join(PROJ, "packages", "es-lower", "prebuilt")
+    for dp, dns, fns in os.walk(esl_root):
+        dns.sort()
+        for fn in sorted(fns):
+            full = os.path.join(dp, fn)
+            rel = os.path.relpath(full, esl_root)
+            if rel == "README.md":
+                continue
+            wcopy(rel, full, 0o755 if rel in ("usr/lib/eslshim.so", "usr/palm/eslower/seed.sh") else 0o644)
+    bs = sdata("./etc/event.d/browserserver").decode()
+    bs = sure_replace(bs, 'export LD_PRELOAD="/usr/lib/libptmalloc3.so"',
+                      'export LD_PRELOAD="/usr/lib/libptmalloc3.so /usr/lib/eslshim.so"',
+                      "browserserver LD_PRELOAD", count=1)
+    w("etc/event.d/browserserver", bs, 0o644)
+
     # No "Dismissing Cards" tutorial: LunaSysMgr shows it on the first card
     # launch unless this marker exists (CardWindowManager reads
     # Settings::firstCardLaunch at startup, and writes it once the tutorial
@@ -4537,6 +4562,22 @@ def main():
         wk = webkit_fallback_patch.patch(wk)
     except ValueError as e:
         sys.exit(f"ERROR: libWebKitLuna emoji fallback patch: {e}")
+    # es-lower's stylesheet hook (packages/es-lower/shim/eslshim.cc) patches
+    # CSSParser::parseSheet at load, and only if the bytes at its offsets are the
+    # ones it was written against; anything else and CSS lowering quietly stays
+    # off. Check the library this bake ships against the shim's own constants.
+    shim_src = open(os.path.join(PROJ, "packages/es-lower/shim/eslshim.cc")).read()
+    offs = dict((k, int(v, 16)) for k, v in re.findall(
+        r"(OFF_PARSESHEET|OFF_FROMUTF8|OFF_BASEURL) = (0x[0-9a-f]+)", shim_src))
+    want = [("OFF_PARSESHEET", 0, 0xe92d41f0), ("OFF_PARSESHEET", 1, 0xe59f50cc),
+            ("OFF_FROMUTF8", 0, 0xe92d40f0), ("OFF_BASEURL", 2, 0xe1a00001)]
+    for k, i, insn in want:
+        if k not in offs:
+            sys.exit(f"ERROR: es-lower: {k} not found in eslshim.cc")
+        got = struct.unpack_from("<I", wk, offs[k] + 4 * i)[0]
+        if got != insn:
+            sys.exit(f"ERROR: es-lower: libWebKitLuna {k}+{4 * i} is {got:08x}, the shim "
+                     f"expects {insn:08x}: update the offsets in eslshim.cc")
     w("usr/lib/libWebKitLuna.so", wk, 0o555)
     emoji_dir = os.path.join(HERE, "emoji-font")
     font = open(os.path.join(emoji_dir, "CE-Emoji.ttf"), "rb").read()

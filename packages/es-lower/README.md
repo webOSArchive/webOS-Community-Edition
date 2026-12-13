@@ -1,6 +1,7 @@
 # es-lower: modern JavaScript and CSS for the TouchPad browser
 
-Status: **experiment** (2026-12-12). Not baked; nothing in the image uses it yet.
+Status: **packaged, not baked** (2026-12-12). `build/full-ce/bake.py` has the tier
+("es-lower"); the OTA plan is [Docs/ES-LOWER-OTA-PLAN.md](../../Docs/ES-LOWER-OTA-PLAN.md).
 
 The TouchPad browser's engine is WebKit 534.6 with **V8 2.5.9** (`libv8.so`, Palm
 build 2.5.9.22-9): ES5 only. Most of the web now ships ES2015+ syntax, which V8 2.5
@@ -32,7 +33,9 @@ The same shim lowers **stylesheets** (see "CSS" below): every `<link>`, `<style>
 | `lower/` | `eslower`: stdin → ES5 on stdout. SWC with helpers inlined, whitespace-minified, plus two V8 2.5 fixes (below) | `lower/build.sh [--host]` (Docker; a static musl armhf binary, so the 2.6.35 kernel runs it and the device glibc 2.8 doesn't matter) |
 | `shim/` | `eslshim.so`: the `LD_PRELOAD` interposer for BrowserServer | `shim/build.sh` (Palm PDK gcc 4.3.3, Palm's v8.h from `lunace-build/staging`) |
 | `polyfill/` | `polyfill.js` builder: `core-js-modules.json` (target Chrome 9 = V8 2.5), whatwg-fetch, `dom.js` | `npm i && node build.js` in `polyfill/`; the build checks the result parses as ES5 |
-| `tools/` | `install-dev.sh <nduid> [--remove]`: dev install/uninstall over novacom. `sites.sh`: A/B a list of URLs with the shim off/on (screenshots + log). `v8check`: compiles files with the device's own `libv8.so` and prints line:column of any SyntaxError; the only trustworthy "does V8 2.5 parse this" test | `v8check`: see the comment in `v8check.cc` |
+| `package/` | `make-seed.sh OUTDIR` (the rootfs part: shim, xz seed, job), `seed.sh` (the boot job's body), `ce-eslower-seed.job` | |
+| `prebuilt/` | `make-seed.sh`'s output, committed: what the bake copies | |
+| `tools/` | `install-dev.sh <nduid> [--remove]`: dev install/uninstall over novacom, laid out exactly as the image ships it. `sites.sh`: A/B a list of URLs with the shim off/on (screenshots + log). `v8check`: compiles files with the device's own `libv8.so` and prints line:column of any SyntaxError; the only trustworthy "does V8 2.5 parse this" test | `v8check`: see the comment in `v8check.cc` |
 | `csslower/` | `csslower`: stylesheet on stdin → CSS WebKit 534 can use (Lightning CSS plus text passes, below). `tests/run.sh`: golden cases | `csslower/build.sh [--host]` (same Docker image as eslower; 4 MB) |
 | `css-experiment/` | the offline experiment that came first: how much CSS lowering helps real sites (results in its README) | |
 | `POLYFILLS.md` | table of everything polyfill.js adds | |
@@ -47,6 +50,26 @@ tests/fetch-corpus.sh /tmp/corpus       # then copy to /media/internal and open 
 ```
 
 Dev units only: it remounts `/` and edits `/etc/event.d/browserserver`.
+
+## Where it lives on the device
+
+| Path | What | Size |
+|---|---|---|
+| `/usr/lib/eslshim.so` | the shim, in BrowserServer's `LD_PRELOAD` | 43 KB |
+| `/usr/palm/eslower/seed/` | eslower, csslower and polyfill.js, xz-compressed for the device's `/usr/bin/xz` (xz-embedded's mini decoder: stdin only, CRC32, 1 MiB dictionary), plus MD5SUMS and VERSION | 3.6 MB |
+| `/usr/palm/eslower/seed.sh`, `/etc/event.d/ce-eslower-seed` | every boot: unpack the seed into cryptofs unless the copy there is current (a 50 ms check). Waits for cryptofs to accept a write, verifies MD5SUMS before writing VERSION, logs to `/var/log/ce-eslower-seed.log` | |
+| `/media/cryptofs/eslower/` | `eslower` (9 MB), `csslower` (3 MB), `polyfill.js`, `cache/` (48 MB cap), `eslower.log` (128 KB, rotated) | ~12 MB + cache |
+
+A fresh flash, a Full Erase (which wipes cryptofs) and an OTA all end the same way:
+the next boot unpacks the seed (~40 s after cryptofs is writable). Until then, and
+whenever cryptofs is away (USB drive mode), the shim passes everything through and
+records nothing as failed. Switches, all in `/media/cryptofs/eslower`: `off` (pass
+everything through), `cssoff` (stylesheets only), `debug` (when BrowserServer starts:
+also log uncaught page errors with stack traces).
+
+The helpers are built `opt-level = "s"`: eslower went from 15.8 MB to 9.0 MB with the
+same output and speed (5.9 s vs 5.8 s for a 760 KB script on the device); `"z"` was
+7.6 MB but 30% slower.
 
 ## Results (2026-12-12, TouchPad on CE 3.2.0)
 
@@ -163,10 +186,11 @@ runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a 
 | flex-wrap | `-webkit-box` taken back out of wrapping containers | the 2009 model can't wrap: a wrapping row became one endless line |
 | dedupe | identical adjacent rules dropped | Lightning CSS writes `:-webkit-any()` and `:is()` twins that expand to the same thing |
 
-Switches: `/var/cache/eslower/cssoff` turns only CSS off (`tools/sites.sh <nduid>
-cssoff …` for A/B). `/var/cache/eslower/cssdebug` logs each sheet's origin.
-`/var/cache/eslower/probe.js`, if present, runs in every page after the polyfills (a
-debugging aid: throw an Error and it lands in the log).
+`tools/sites.sh <nduid> cssoff …` A/Bs stylesheets alone. Custom properties travel
+between a site's sheets as a sorted list of only the ones each sheet uses, so a
+sheet's input, and its cache entry, is the same on every visit. The helper runs with
+a 5 s limit for a stylesheet and 30 s for a script; past that the original is used
+and the source is remembered as failed.
 
 ## Hard limits (no polyfill can fix these)
 
@@ -186,14 +210,9 @@ debugging aid: throw an Error and it lands in the log).
 
 ## Open questions before this could ship
 
-- **Size and placement.** `eslower` is a 15 MB static binary and `/` has little room;
-  `/var` or cryptofs would need the upstart job to point `ESL_BIN` there.
 - **Every script compiles twice** (log shows "lowered" then a "cache" hit for the
   same source); worth understanding before measuring speed further.
 - **The CSS hook patches libWebKitLuna code at load** (two instructions at
   `CSSParser::parseSheet`). It checks the bytes first and leaves any other build
   alone, but a shipping version should be a static patch in the CE libWebKitLuna,
   like the emoji font slot, rather than a runtime write to a code page.
-- **Exception logging** sets `SetCaptureStackTraceForUncaughtExceptions` for the
-  whole BrowserServer; cheap, but a dev feature, and it should be behind a flag in a
-  release build.

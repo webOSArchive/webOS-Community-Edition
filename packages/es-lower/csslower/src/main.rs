@@ -760,20 +760,25 @@ fn run(input: &str) -> Result<String, String> {
     if let Some(c) = &ctx_ss { collect_globals(c, &mut vars); }
     let before = vars.len();
     collect_globals(&ss, &mut vars);
-    // global custom properties from this sheet are handed to the next sheet
-    let _ = before;
+    // this sheet's global custom properties, for the shim to hand to later sheets
+    // of the same origin: one ":root{--a:v;--b:v}" rule, names sorted
+    let mut own: Vars = HashMap::new();
+    collect_globals(&ss, &mut own);
+    let mut names: Vec<&String> = own.keys().collect();
+    names.sort();
     let mut mine = String::new();
-    {
-        for rule in &ss.rules.0 {
-            if let CssRule::Style(sr) = rule {
-                let n = sr.declarations.declarations.iter().filter(|p| matches!(p, Property::Custom(_))).count();
-                let sel = sr.selectors.to_css_string(PrinterOptions::default()).unwrap_or_default();
-                if n > 0 && is_global_selector(&sel, n) {
-                    if let Ok(s) = sr.to_css_string(PrinterOptions { minify: true, ..PrinterOptions::default() }) { mine.push_str(&s); }
-                }
-            }
+    for n in names {
+        let p = Property::Custom(lightningcss::properties::custom::CustomProperty {
+            name: lightningcss::properties::custom::CustomPropertyName::from(lightningcss::values::string::CowArcStr::from(n.clone())),
+            value: own[n].clone(),
+        });
+        if let Ok(t) = p.to_css_string(false, PrinterOptions { minify: true, ..PrinterOptions::default() }) {
+            if !mine.is_empty() { mine.push(';'); }
+            mine.push_str(&t);
         }
     }
+    if !mine.is_empty() { mine = format!(":root{{{}}}", mine); }
+    let _ = before;
     let mut vp = VarPass { vars: &vars, resolved: 0, dropped: 0 };
     ss.visit(&mut vp).map_err(|_| "visit".to_string())?;
     let stage1 = ss.to_css(PrinterOptions::default()).map_err(|e| e.to_string())?.code;
