@@ -210,3 +210,23 @@
     }, writable: true, configurable: true });
   }
 })();
+
+// 4. A global Iterator whose prototype is the one array, Map and Set iterators share.
+// The lowered generator helper (_ts_generator) builds generator objects on
+// Iterator.prototype when Iterator exists, and on Object.prototype otherwise. Pages
+// that "polyfill" iterator helpers by assigning to each iterator's prototype
+// (Facebook adds drop, map, filter, ... to every type it finds) then put enumerable
+// methods on Object.prototype, and every for-in loop on the page sees them
+// (Facebook's two-step verification page rendered blank).
+(function (G) {
+  if (typeof G.Iterator === 'function') return;
+  var ip;
+  try { ip = Object.getPrototypeOf(Object.getPrototypeOf([].keys())); } catch (e) { return; }
+  if (!ip || ip === Object.prototype) return;
+  var Iterator = function Iterator() {};
+  Iterator.prototype = ip;
+  try {
+    Object.defineProperty(ip, 'constructor', { value: Iterator, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(G, 'Iterator', { value: Iterator, writable: true, configurable: true, enumerable: false });
+  } catch (e) { G.Iterator = Iterator; }
+})(this);

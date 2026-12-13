@@ -131,6 +131,105 @@
   // Window / Document as constructor names (WebKit 534 calls them DOMWindow …)
   if (!w.Window && w.constructor) w.Window = w.constructor;
 
+  // load / error events on <link rel=stylesheet>. WebKit 534 never fires them (they
+  // came in WebKit 535), and loaders that are told the browser has them wait forever:
+  // Facebook's CSSLoader, with loadEventSupported true for the KaiOS user agent,
+  // never displayed its two-step verification page. Poll link.sheet, which appears
+  // when the sheet has loaded, and fire the event once; a native event, if one ever
+  // comes, marks the link done first.
+  if (d.addEventListener && EP) (function () {
+    var pending = [], timer = 0, KEY = '__eslLinkDone';
+    var isSheet = function (n) { return n && n.nodeType === 1 && n.nodeName === 'LINK' && /(^|\s)stylesheet(\s|$)/i.test(n.rel || '') && n.href; };
+    var fire = function (el, type) {
+      el[KEY] = 1;
+      try { var ev = d.createEvent('Event'); ev.initEvent(type, false, false); el.dispatchEvent(ev); } catch (e) {}
+      var h = el['on' + type];
+      if (typeof h === 'function' && !('on' + type in HTMLElement.prototype || 'on' + type in d.createElement('link'))) try { h.call(el); } catch (e) { setTimeout(function () { throw e; }, 0); }
+    };
+    var tick = function () {
+      var keep = [], now = +new Date();
+      for (var i = 0; i < pending.length; i++) {
+        var p = pending[i], el = p.el;
+        if (el[KEY]) continue;
+        if (el.sheet) fire(el, 'load');
+        else if (now - p.t > 20000) fire(el, 'error');
+        else keep.push(p);
+      }
+      pending = keep;
+      timer = pending.length ? setTimeout(tick, 50) : 0;
+    };
+    var watch = function (el) {
+      if (!isSheet(el) || el[KEY] || el.__eslLinkWatch) return;
+      el.__eslLinkWatch = 1;
+      pending.push({ el: el, t: +new Date() });
+      if (!timer) timer = setTimeout(tick, 50);
+    };
+    var watchTree = function (n) {
+      if (!n || n.nodeType !== 1) return;
+      if (n.nodeName === 'LINK') watch(n);
+      else if (n.getElementsByTagName) { var l = n.getElementsByTagName('link'); for (var i = 0; i < l.length; i++) watch(l[i]); }
+    };
+    d.addEventListener('load', function (e) { var t = e.target; if (t && t.nodeName === 'LINK') t[KEY] = 1; }, true);
+    d.addEventListener('error', function (e) { var t = e.target; if (t && t.nodeName === 'LINK') t[KEY] = 1; }, true);
+    var NP = w.Node && Node.prototype;
+    if (NP) {
+      var wrap = function (name, idx) {
+        var orig = NP[name];
+        if (typeof orig !== 'function') return;
+        NP[name] = function () { var r = orig.apply(this, arguments); try { watchTree(arguments[idx]); } catch (e) {} return r; };
+      };
+      wrap('appendChild', 0); wrap('insertBefore', 0); wrap('replaceChild', 0);
+    }
+    // Links the parser put in the page.
+    var scan = function () { var l = d.getElementsByTagName('link'); for (var i = 0; i < l.length; i++) watch(l[i]); };
+    scan();
+    d.addEventListener('DOMContentLoaded', scan, false);
+  })();
+
+  // history.pushState / replaceState: the TouchPad browser has neither. Single-page
+  // apps call them unguarded (Facebook's two-step verification renderer died on
+  // replaceState, and React swallowed the error). Keep the state object for
+  // history.state; apply a URL change only when it differs in the hash (a path
+  // change would need a reload), and leave the address as it is otherwise.
+  var H = w.history;
+  if (H && typeof H.replaceState !== 'function') (function () {
+    var cur = null;
+    var go = function (url) {
+      if (url == null) return;
+      try {
+        var a = d.createElement('a'); a.href = String(url);
+        var here = location.href.replace(/#.*$/, ''), there = a.href.replace(/#.*$/, '');
+        if (there === here && a.hash !== location.hash) location.hash = a.hash;
+      } catch (e) {}
+    };
+    var def = function (name, fn) { try { Object.defineProperty(H, name, { configurable: true, writable: true, value: fn }); } catch (e) { H[name] = fn; } };
+    def('replaceState', function replaceState(state, title, url) { cur = state === undefined ? null : state; go(url); });
+    def('pushState', function pushState(state, title, url) { cur = state === undefined ? null : state; go(url); });
+    if (!('state' in H)) try { Object.defineProperty(H, 'state', { configurable: true, get: function () { return cur; } }); } catch (e) {}
+  })();
+
+  // location.origin (WebKit 534 lacks it; Facebook's reCAPTCHA calls
+  // location.origin.toString()).
+  if (w.location && w.location.origin === undefined) {
+    var originGet = function () { var l = this && this.protocol ? this : location; return l.protocol + '//' + l.host; };
+    try { Object.defineProperty(w.location, 'origin', { configurable: true, get: originGet }); } catch (e) {}
+    if (w.location.origin === undefined && w.Location && Location.prototype) try { Object.defineProperty(Location.prototype, 'origin', { configurable: true, get: originGet }); } catch (e) {}
+  }
+
+  // reportError: React 19 sends uncaught render errors here when it exists; rethrow
+  // asynchronously so they reach window.onerror (and the shim's debug log).
+  if (typeof w.reportError !== 'function') w.reportError = function reportError(e) { setTimeout(function () { throw e; }, 0); };
+
+  // navigator.sendBeacon (analytics on Facebook and others call it unguarded): an
+  // async POST, fire and forget.
+  if (w.navigator && !w.navigator.sendBeacon && w.XMLHttpRequest) {
+    try {
+      Object.defineProperty(w.navigator, 'sendBeacon', { configurable: true, writable: true, value: function sendBeacon(url, data) {
+        try { var x = new XMLHttpRequest(); x.open('POST', String(url), true); x.withCredentials = true; x.send(data == null ? null : data); return true; } catch (e) { return false; }
+      } });
+    } catch (e) {}
+  }
+
   // dataset
   // DOMStringMap must be a function: pages test `el.dataset instanceof DOMStringMap`
   // (Facebook's loader does), and V8 throws when instanceof's right side is not one.

@@ -143,6 +143,29 @@ user's account to re-test. The user later added that they're fine spoofing KaiOS
 in general (it descends from Firefox OS, which webOS was close to), even as a
 browser setting.
 
+Later on 2026-12-13, with a test account the user supplied, the verification page
+was still blank. Four separate faults, each now in the polyfill:
+1. **Prototype pollution through generators.** Facebook "polyfills" iterator helpers
+   by assigning `drop`, `map`, `filter`, ... to the prototype of each iterator type it
+   finds, including a generator's. Our lowered generators (`_ts_generator`) were
+   built on `Object.prototype` when no global `Iterator` existed, so those methods
+   became enumerable on every object and BigPipe's `for...in` over pagelet content
+   failed ("Root element drop is missing"). fixes.js now defines a global `Iterator`
+   whose prototype is the shared iterator prototype.
+2. **No load events on `<link rel=stylesheet>`** (they arrived in WebKit 535).
+   Facebook's CSSLoader, told `loadEventSupported: true` for KaiOS, waited forever,
+   and the pagelet was never displayed. dom.js polls `link.sheet` and fires
+   `load` (or `error` after 20 s).
+3. **No `history.replaceState`/`pushState`.** The renderer threw inside React, which
+   swallowed it. Both are now in dom.js (state kept; only hash changes applied), with
+   `reportError` so React's uncaught errors reach the log.
+4. **No `location.origin`** (reCAPTCHA component). Added.
+Also `navigator.sendBeacon`. After these the page renders; for the test account it
+is a reCAPTCHA Enterprise check (probably triggered by the repeated test logins),
+and Google's reCAPTCHA script itself still fails in its iframe ("Cannot read
+property 'fill' of undefined", in its own polyfill installer). Not pursued: whether
+the user's own two-step screen works needs their login.
+
 **old.reddit.com login: not feasible for now.** Logged out, every old.reddit.com
 page is a login wall served by the new "shreddit" app: ES module scripts, custom
 elements, shadow DOM and reCAPTCHA. WebKit 534 never runs `type="module"`, and the
