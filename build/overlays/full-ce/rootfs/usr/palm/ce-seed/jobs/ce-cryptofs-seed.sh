@@ -3,7 +3,27 @@
 # Lives outside the job because upstart segfaults spawning a job
 # with a large inline script (see externalise_job_scripts).
 # Run by that job as `sh -e`: a lone failing command aborts it.
-    SEED=/usr/palm/ce-seed/cryptofs
+    # The seed is one xz tar (bake.py packs /usr/palm/ce-seed/cryptofs at the
+    # end of the bake, to keep / under 90% used) plus a list of what is in
+    # it: md5, size, path. /usr/bin/xz is a minimal decoder (stdin to stdout).
+    SEEDX=/usr/palm/ce-seed/cryptofs.tar.xz
+    LIST=/usr/palm/ce-seed/cryptofs.list
+    HEAL=/media/cryptofs/.ce-seed-heal
+    sz() { ls -ln "$1" 2>/dev/null | awk '{print $5}'; }
+    # every seed path whose size in cryptofs is not the seed's
+    miss() {
+        while read _m _s _p; do
+            [ "$(sz "/media/cryptofs/$_p")" = "$_s" ] || echo "$_p"
+        done < "$LIST"
+    }
+    # cheap (no reads): is every seed file at least there?
+    seed_present() {
+        [ -f "$LIST" ] || return 0
+        while read _m _s _p; do
+            [ -f "/media/cryptofs/$_p" ] || return 1
+        done < "$LIST"
+        return 0
+    }
     FLAG=/var/luna/preferences/ce-cryptofs-seeded
     LOG=/var/log/ce-cryptofs-seed.log
     log() { echo "$(date 2>/dev/null) $*" >> "$LOG" 2>/dev/null; }
@@ -192,6 +212,7 @@
     # path is preserved: this only fires when the flag is set AND both
     # dependents are actually satisfied.
     if [ -f "$FLAG" ] \
+       && seed_present \
        && [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] \
        && grep -q "^Package: org.webosinternals.govnah$" /media/cryptofs/apps/usr/lib/ipkg/status 2>/dev/null \
        && pidof imtransport > /dev/null 2>&1 \
@@ -199,7 +220,7 @@
             *"(start) running"*) true ;; *) false ;; esac; then
         exit 0
     fi
-    if [ ! -d "$SEED" ]; then kick_dependents; exit 0; fi
+    if [ ! -f "$SEEDX" ] || [ ! -f "$LIST" ]; then kick_dependents; exit 0; fi
     # Do NOTHING until first use is finished, and get out of the way FAST.
     # The cryptofs store is re-initialized during first-use, so anything
     # seeded before that is wiped -- the work is not merely wasted, it is
@@ -274,33 +295,39 @@
     # difference between Preware working the moment the user reaches the
     # launcher and Preware looking broken for a minute and a half.
     kick_ipkg
+    did=0
     attempt=0
     while [ $attempt -lt 5 ]; do
         attempt=$((attempt+1))
         if [ ! -f "$FLAG" ]; then
-            # fresh flash (or /var wiped): full overwrite with image content
-            for d in "$SEED"/*; do
-                [ -d "$d" ] || continue
-                b=$(basename "$d")
-                mkdir -p "/media/cryptofs/$b" || log "mkdir failed: $b"
-                cp -rf "$d/." "/media/cryptofs/$b/" || log "cp failed: $b"
-            done
+            # fresh flash (or /var wiped): unpack the whole seed over cryptofs
+            if xz < "$SEEDX" | tar xf - -C /media/cryptofs 2>/dev/null; then
+                did=1
+            else
+                log "unpacking the seed failed"
+            fi
         fi
-        # restore anything still missing, then VERIFY the whole seed landed
-        cd "$SEED"
-        # SIZE, not existence: a cp that dies mid-write leaves a truncated
+        # SIZE, not existence: a write that dies midway leaves a truncated
         # file that passes [ -f ] and then SIGBUSes the transport in
         # ld-linux when it mmaps a library shorter than its headers claim.
-        find . -type f | while IFS= read -r f; do
-            rel=${f#./}
-            if [ "$(wc -c < "$f" 2>/dev/null)" != "$(wc -c < "/media/cryptofs/$rel" 2>/dev/null)" ]; then
-                mkdir -p "/media/cryptofs/$(dirname "$rel")" 2>/dev/null
-                cp -f "$f" "/media/cryptofs/$rel" 2>/dev/null
+        # Anything missing or the wrong size: unpack once more to the side
+        # and copy just those files.
+        missing=$(miss | wc -l)
+        if [ "$missing" -gt 0 ]; then
+            log "$missing seed file(s) missing or the wrong size -- restoring them"
+            rm -rf "$HEAL"
+            if mkdir -p "$HEAL" && xz < "$SEEDX" | tar xf - -C "$HEAL" 2>/dev/null; then
+                miss | while IFS= read -r p; do
+                    mkdir -p "/media/cryptofs/$(dirname "$p")" 2>/dev/null
+                    cp -f "$HEAL/$p" "/media/cryptofs/$p" 2>/dev/null
+                done
+                did=1
+            else
+                log "unpacking the seed to $HEAL failed"
             fi
-        done
-        missing=$(find . -type f | while IFS= read -r f; do
-            [ "$(wc -c < "$f" 2>/dev/null)" = "$(wc -c < "/media/cryptofs/${f#./}" 2>/dev/null)" ] || echo x
-        done | wc -l)
+            rm -rf "$HEAL"
+            missing=$(miss | wc -l)
+        fi
         if [ "$missing" -eq 0 ]; then
             log "seed verified complete on attempt $attempt"
             mkdir -p /var/luna/preferences && touch "$FLAG"
@@ -309,4 +336,9 @@
         log "attempt $attempt: $missing seed file(s) still missing -- retrying"
         sleep 10
     done
+    # SmartKeyService started long before cryptofs, found no dictionaries and
+    # loads them only at start. Its job respawns it with no limit.
+    if [ "$did" = 1 ] && killall SmartKeyService 2>/dev/null; then
+        log "restarted SmartKeyService to load its dictionaries"
+    fi
     kick_dependents
