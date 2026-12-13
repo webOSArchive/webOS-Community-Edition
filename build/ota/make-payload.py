@@ -133,6 +133,22 @@ def record_of(ti, body):
     return rec
 
 
+def peak_growth(old, new, ops):
+    """Bytes / grows by at its fullest: after preinst's unlinks and tar's writes,
+    before postinst's removals. Never below 0 (see the manifest's space)."""
+    grow = 0
+    for p in ops["preinst_unlink"]:
+        if old.get(p, {}).get("type") == "file":
+            grow -= old[p].get("size", 0)
+    unlinked = set(ops["preinst_unlink"])
+    for p in ops["data"]:
+        if new[p]["type"] == "file":
+            grow += new[p].get("size", 0)
+        if p not in unlinked and old.get(p, {}).get("type") == "file":
+            grow -= old[p].get("size", 0)
+    return max(grow, 0)
+
+
 def file_bytes(recs):
     """Bytes of regular-file content in an image record set (hard links counted once)."""
     return sum(r.get("size", 0) for r in recs.values() if r["type"] == "file")
@@ -608,8 +624,11 @@ def cmd_build(args):
         # What the client checks before arming. Running out of room on / inside the
         # ramdisk leaves a half-written rootfs that no retry repairs, so the client
         # needs the free space on / to cover the net growth plus the largest file
-        # (the old copy and the new one coexist while tar replaces it).
-        "space": {"rootfs_growth": file_bytes(new) - file_bytes(old),
+        # (the old copy and the new one coexist while tar replaces it). The growth
+        # is the peak, after tar and before postinst's removals, and never below
+        # 0: OTA Ready 3.0.0 (client 2) refuses a negative number as "manifest not
+        # understood" (seen 2026-12-13 on 600121 -> 600207, net -42 MB).
+        "space": {"rootfs_growth": peak_growth(old, new, ops),
                   "largest_file": max([new[p].get("size", 0) for p in ops["data"]] or [0])},
     }
     with open(os.path.join(args.out, "manifest-inputs.json"), "w") as f:
