@@ -28,6 +28,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <sys/mman.h>
 #include <string>
 #include <vector>
 
@@ -118,16 +119,24 @@ static bool switched_off() {
     return exists(p);
 }
 
-static void init() {
-    if (real_compile) return;
-    real_compile = (CompileFn)dlsym(RTLD_NEXT,
-        "_ZN2v86Script7CompileENS_6HandleINS_6StringEEEPNS_12ScriptOriginEPNS_10ScriptDataES3_");
+static const char* css_bin_path;
+
+static void cfg_init() {
+    if (cache_dir) return;
     bin_path = envor("ESL_BIN", "/usr/palm/eslower/eslower");
+    css_bin_path = envor("ESL_CSSBIN", "/usr/palm/eslower/csslower");
     poly_path = envor("ESL_POLY", "/usr/palm/eslower/polyfill.js");
     cache_dir = envor("ESL_CACHE", "/var/cache/eslower");
     static std::string dflt_log = std::string(cache_dir) + "/eslower.log";
     log_path = envor("ESL_LOG", dflt_log.c_str());
     mkdir(cache_dir, 0755);
+}
+
+static void init() {
+    if (real_compile) return;
+    cfg_init();
+    real_compile = (CompileFn)dlsym(RTLD_NEXT,
+        "_ZN2v86Script7CompileENS_6HandleINS_6StringEEEPNS_12ScriptOriginEPNS_10ScriptDataES3_");
     V8::AddMessageListener(on_message);
     V8::SetCaptureStackTraceForUncaughtExceptions(true, 6);
     logf("eslshim loaded in pid %d", (int)getpid());
@@ -185,12 +194,22 @@ static void trim_cache() {
     }
 }
 
-// Lower src to ES5. Returns true with out filled, false if it can't be lowered.
-static bool lower(const std::string& src, const std::string& name, std::string& out) {
+// Run helper `bin` over src, through the cache (<sha256><ext>). Returns true with out
+// filled, false if it can't be lowered (remembered in <sha256><ext>.bad).
+static bool lower_with(const char* bin, const char* ext, const std::string& src,
+                       const std::string& name, std::string& out) {
+    // the helper's size and mtime are part of the key: a new helper, fresh results
     char hex[65];
-    sha256_hex((const unsigned char*)src.data(), src.size(), hex);
+    struct stat bs;
+    std::string keyed = src;
+    if (stat(bin, &bs) == 0) {
+        char salt[64];
+        snprintf(salt, sizeof salt, "\n/*%ld.%ld*/", (long)bs.st_size, (long)bs.st_mtime);
+        keyed += salt;
+    }
+    sha256_hex((const unsigned char*)keyed.data(), keyed.size(), hex);
     std::string base = std::string(cache_dir) + "/" + hex;
-    std::string js = base + ".js", bad = base + ".bad";
+    std::string js = base + ext, bad = js + ".bad";
     if (read_file(js, out)) {
         utimes(js.c_str(), 0);          // recently used: trim keeps it
         logf("cache %s %lu", name.c_str(), (unsigned long)src.size());
@@ -212,7 +231,7 @@ static bool lower(const std::string& src, const std::string& name, std::string& 
         dup2(i, 0); dup2(o, 1);
         if (nul >= 0) dup2(nul, 2);
         for (int fd = 3; fd < 1024; fd++) close(fd);
-        execl(bin_path, "eslower", (char*)0);
+        execl(bin, bin, (char*)0);
         _exit(127);
     }
     bool ok = false;
@@ -247,6 +266,10 @@ static bool lower(const std::string& src, const std::string& name, std::string& 
     return false;
 }
 
+static bool lower(const std::string& src, const std::string& name, std::string& out) {
+    return lower_with(bin_path, ".js", src, name, out);
+}
+
 static std::string origin_name(ScriptOrigin* origin) {
     if (!origin) return "(no origin)";
     Handle<Value> n = origin->ResourceName();
@@ -274,6 +297,14 @@ static void ensure_polyfills() {
     if (tc.HasCaught()) {
         String::Utf8Value m(tc.Exception());
         logf("polyfill threw: %s", *m ? *m : "?");
+    }
+    // debugging: <cache>/probe.js, if present, runs in every page after the polyfills
+    std::string probe;
+    if (read_file(std::string(cache_dir) + "/probe.js", probe) && !probe.empty()) {
+        TryCatch tp;
+        ScriptOrigin po(String::New("eslower:probe.js"));
+        Local<Script> ps = real_compile(String::New(probe.data(), probe.size()), &po, 0, Handle<String>());
+        if (!ps.IsEmpty()) ps->Run();
     }
 }
 
@@ -318,3 +349,176 @@ Local<Script> Script::Compile(Handle<String> source, ScriptOrigin* origin,
 }
 
 }  // namespace v8
+
+// ---------------------------------------------------------------------------------
+// CSS: every stylesheet (<link>, <style>, @import) reaches
+// WebCore::CSSParser::parseSheet(CSSStyleSheet*, const String&, int, RuleRangeMap*).
+// It isn't exported, so the shim patches its entry at load time (ARM: two words,
+// "ldr pc,[pc,#-4]; .word hook") after checking the bytes are the ones it expects.
+// The text goes through csslower (cached like scripts), and the parser gets a new
+// String built with WTF::String::fromUTF8. Offsets are for the CE libWebKitLuna
+// (md5 9c3a2e3e...); any other build fails the byte check and is left alone.
+
+struct WTFStringImpl { unsigned refAndFlags; unsigned length; const unsigned short* data; };
+struct WTFString { WTFStringImpl* impl; };
+typedef void (*ParseSheetFn)(void* parser, void* sheet, const WTFString* str, int line, void* map);
+typedef void (*FromUTF8Fn)(WTFString* ret, const char* s, size_t n);
+typedef void (*ImplDtorFn)(WTFStringImpl*);
+typedef void (*BaseURLFn)(void* ret, void* styleBase);   // KURL StyleBase::baseURL() const
+typedef void (*KURLDtorFn)(void* kurl);
+
+static const unsigned OFF_PARSESHEET = 0x158e68, OFF_FROMUTF8 = 0x3b9f04, OFF_IMPLDTOR = 0x3f8b9c,
+                      OFF_BASEURL = 0x1b0280, OFF_KURLDTOR = 0x0e8474;
+static BaseURLFn wtf_base_url;
+static KURLDtorFn wtf_kurl_dtor;
+static ParseSheetFn orig_parse_sheet;
+static FromUTF8Fn wtf_from_utf8;
+static ImplDtorFn wtf_impl_dtor;
+static int css_depth;
+
+static void utf16_to_utf8(const unsigned short* d, unsigned n, std::string& o) {
+    o.clear(); o.reserve(n + n / 8);
+    for (unsigned i = 0; i < n; i++) {
+        unsigned c = d[i];
+        if (c >= 0xd800 && c < 0xdc00 && i + 1 < n && d[i + 1] >= 0xdc00 && d[i + 1] < 0xe000)
+            c = 0x10000 + ((c - 0xd800) << 10) + (d[++i] - 0xdc00);
+        if (c < 0x80) o += (char)c;
+        else if (c < 0x800) { o += (char)(0xc0 | c >> 6); o += (char)(0x80 | (c & 63)); }
+        else if (c < 0x10000) { o += (char)(0xe0 | c >> 12); o += (char)(0x80 | (c >> 6 & 63)); o += (char)(0x80 | (c & 63)); }
+        else { o += (char)(0xf0 | c >> 18); o += (char)(0x80 | (c >> 12 & 63)); o += (char)(0x80 | (c >> 6 & 63)); o += (char)(0x80 | (c & 63)); }
+    }
+}
+
+static void wtf_deref(WTFStringImpl* impl) {
+    if (!impl) return;
+    impl->refAndFlags -= 0x80;
+    if (!(impl->refAndFlags & ~0x3fu)) { wtf_impl_dtor(impl); free(impl); }
+}
+
+// scheme://host of the sheet's base URL ("" if unknown)
+static std::string sheet_origin(void* sheet) {
+    if (!wtf_base_url || !sheet) return "";
+    unsigned buf[64];                        // KURL is ~0x40 bytes here; String m_string first
+    memset(buf, 0, sizeof buf);
+    wtf_base_url(buf, sheet);
+    std::string u;
+    WTFStringImpl* impl = (WTFStringImpl*)buf[0];
+    if (impl && impl->length < 4096) utf16_to_utf8(impl->data, impl->length, u);
+    wtf_kurl_dtor(buf);
+    if (exists(std::string(cache_dir) + "/cssdebug"))
+        logf("css origin: impl=%p len=%u url=%.120s", impl, impl ? impl->length : 0, u.c_str());
+    size_t p = u.find("://");
+    if (p == std::string::npos) return u.substr(0, u.find(':'));
+    size_t e = u.find('/', p + 3);
+    return u.substr(0, e);
+}
+
+// Global custom properties (:root etc.) a site's sheets defined, handed to its later
+// sheets: var() in one file often refers to another. Kept per origin, in memory.
+struct CssCtx { std::string text; std::vector<std::string> seen; };
+static std::vector<std::pair<std::string, CssCtx> > css_ctx;
+static const char* CSS_SRC_MARK = "\n/*@@eslsrc@@*/\n";
+static const char* CSS_VARS_MARK = "\n/*@@eslvars@@*/\n";
+
+static CssCtx& ctx_for(const std::string& origin) {
+    for (size_t i = 0; i < css_ctx.size(); i++)
+        if (css_ctx[i].first == origin) {
+            if (i + 1 != css_ctx.size()) std::swap(css_ctx[i], css_ctx.back());
+            return css_ctx.back().second;
+        }
+    if (css_ctx.size() >= 8) css_ctx.erase(css_ctx.begin());
+    css_ctx.push_back(std::make_pair(origin, CssCtx()));
+    return css_ctx.back().second;
+}
+
+static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, int line, void* map) {
+    if (css_depth || !str || !str->impl || !str->impl->length || switched_off()
+        || exists(std::string(cache_dir) + "/cssoff")) {
+        orig_parse_sheet(parser, sheet, str, line, map);
+        return;
+    }
+    css_depth++;
+    std::string src, out;
+    utf16_to_utf8(str->impl->data, str->impl->length, src);
+    bool test = exists(std::string(cache_dir) + "/csstest");
+    bool ok = false;
+    if (test) { out = src + "\nbody{border:12px solid #f0f !important}\n"; ok = true; }
+    else if (exists(css_bin_path) && src.size() <= MAX_SRC) {
+        std::string origin = sheet_origin(sheet);
+        CssCtx& cx = ctx_for(origin);
+        char nm[300]; snprintf(nm, sizeof nm, "css %.200s (%lu)", origin.c_str(), (unsigned long)src.size());
+        bool uses_vars = src.find("var(") != std::string::npos;
+        std::string in = uses_vars && !cx.text.empty() ? cx.text + CSS_SRC_MARK + src : src;
+        ok = lower_with(css_bin_path, ".css", in, nm, out);
+        if (ok) {
+            size_t vm = out.find(CSS_VARS_MARK);
+            if (vm != std::string::npos) {
+                char hex[65];
+                sha256_hex((const unsigned char*)src.data(), src.size(), hex);
+                bool seen = false;
+                for (size_t i = 0; i < cx.seen.size(); i++) if (cx.seen[i] == hex) seen = true;
+                if (!seen && cx.text.size() < 512 * 1024) {
+                    cx.seen.push_back(hex);
+                    cx.text += out.substr(vm + strlen(CSS_VARS_MARK));
+                }
+                out.resize(vm);
+            }
+        }
+    } else logf("css %lu bytes (no csslower)", (unsigned long)src.size());
+    WTFString ns = { 0 };
+    if (ok) wtf_from_utf8(&ns, out.data(), out.size());
+    if (ns.impl) {
+        orig_parse_sheet(parser, sheet, &ns, line, map);
+        wtf_deref(ns.impl);
+    } else orig_parse_sheet(parser, sheet, str, line, map);
+    css_depth--;
+}
+
+static void install_css_hook() {
+    FILE* f = fopen("/proc/self/maps", "r");
+    if (!f) return;
+    char line[512]; unsigned long base = 0;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long lo, off; char perm[8];
+        if (strstr(line, "/libWebKitLuna.so") && sscanf(line, "%lx-%*x %7s %lx", &lo, perm, &off) == 3 && off == 0) { base = lo; break; }
+    }
+    fclose(f);
+    if (!base) return;                                     // not a WebKit process
+    unsigned* fn = (unsigned*)(base + OFF_PARSESHEET);
+    unsigned* fu = (unsigned*)(base + OFF_FROMUTF8);
+    if (fn[0] != 0xe92d41f0 || fn[1] != 0xe59f50cc || fu[0] != 0xe92d40f0) {
+        logf("css hook: libWebKitLuna not the expected build, not hooking");
+        return;
+    }
+    unsigned lit = *(unsigned*)((char*)fn + 4 + 8 + 204);   // the literal fn[1] loads
+    // trampoline: the two displaced instructions, then back to fn+8
+    unsigned* t = (unsigned*)mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (t == MAP_FAILED) return;
+    t[0] = 0xe92d41f0;                 // push {r4-r8, lr}
+    t[1] = 0xe59f5004;                 // ldr r5, [pc, #4]   -> t[4]
+    t[2] = 0xe59ff004;                 // ldr pc, [pc, #4]   -> t[5]
+    t[3] = 0;
+    t[4] = lit;
+    t[5] = (unsigned)(fn + 2);
+    __clear_cache((char*)t, (char*)(t + 6));
+    orig_parse_sheet = (ParseSheetFn)t;
+    wtf_from_utf8 = (FromUTF8Fn)fu;
+    wtf_impl_dtor = (ImplDtorFn)(base + OFF_IMPLDTOR);
+    if (((unsigned*)(base + OFF_BASEURL))[2] == 0xe1a00001) {      // mov r0, r1 (checked)
+        wtf_base_url = (BaseURLFn)(base + OFF_BASEURL);
+        wtf_kurl_dtor = (KURLDtorFn)(base + OFF_KURLDTOR);
+    }
+    unsigned long pg = (unsigned long)fn & ~4095UL;
+    if (mprotect((void*)pg, 8192, PROT_READ | PROT_WRITE | PROT_EXEC)) { logf("css hook: mprotect failed"); return; }
+    fn[1] = (unsigned)hook_parse_sheet;
+    fn[0] = 0xe51ff004;                // ldr pc, [pc, #-4]  -> fn[1]
+    __clear_cache((char*)fn, (char*)(fn + 2));
+    mprotect((void*)pg, 8192, PROT_READ | PROT_EXEC);
+    logf("css hook installed (libWebKitLuna at %08lx)", base);
+}
+
+__attribute__((constructor)) static void esl_ctor() {
+    cfg_init();
+    if (switched_off()) return;
+    install_css_hook();
+}

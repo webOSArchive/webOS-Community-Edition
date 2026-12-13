@@ -1,5 +1,5 @@
 #!/bin/bash
-# sites.sh <nduid> <on|off> <outdir> <wait-seconds> url...
+# sites.sh <nduid> <on|off|cssoff> <outdir> <wait-seconds> url...
 # Loads each URL in the TouchPad browser with the shim on or off (the
 # /var/cache/eslower/off switch), saves a screenshot per load (<nn>-<mode>.png)
 # and the shim log (log-<mode>.txt, one "---- MARK <mode> <nn> <url>" line per load).
@@ -10,7 +10,11 @@ DEV=$1; mode=$2; out=$3; wait=$4; shift 4
 N="novacom -d $DEV"
 run() { $N run file:///bin/sh; }
 mkdir -p "$out"
-if [ "$mode" = off ]; then echo 'touch /var/cache/eslower/off' | run; else echo 'rm -f /var/cache/eslower/off' | run; fi
+case $mode in
+  off) echo "touch /var/cache/eslower/off" | run ;;
+  cssoff) echo "rm -f /var/cache/eslower/off; touch /var/cache/eslower/cssoff" | run ;;
+  *) echo "rm -f /var/cache/eslower/off /var/cache/eslower/cssoff" | run ;;
+esac
 i=0
 for url in "$@"; do
   i=$((i+1)); tag=$(printf "%02d" $i)
@@ -18,6 +22,7 @@ for url in "$@"; do
 for p in \$(luna-send -n 1 palm://com.palm.applicationManager/running '{}' </dev/null | tr '{' '\n' | grep '"com.palm.app.browser"' | sed 's/.*"processid": "\([0-9]*\)".*/\1/'); do luna-send -n 1 palm://com.palm.applicationManager/close "{\"processId\":\"\$p\"}" </dev/null; done
 sleep 2
 echo "---- MARK $mode $tag $url" >> /var/cache/eslower/eslower.log
+chown luna:luna /var/cache/eslower/eslower.log 2>/dev/null
 luna-send -n 1 palm://com.palm.display/control/setState '{"state":"on"}' </dev/null
 luna-send -n 1 palm://com.palm.applicationManager/open '{"target":"$url"}' </dev/null
 X

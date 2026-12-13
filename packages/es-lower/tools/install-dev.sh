@@ -1,7 +1,7 @@
 #!/bin/sh
 # install-dev.sh <nduid> [--remove]
 # Dev install of es-lower on a TouchPad over novacom (not for daily drivers):
-#   /usr/lib/eslshim.so, /usr/palm/eslower/{eslower,polyfill.js}, and the
+#   /usr/lib/eslshim.so, /usr/palm/eslower/{eslower,csslower,polyfill.js}, and the
 #   BrowserServer upstart job gets the shim in LD_PRELOAD plus the cache dir.
 # --remove puts the stock upstart job back and deletes the files and the cache.
 # Build first: lower/build.sh, shim/build.sh, (cd polyfill && node build.js).
@@ -27,6 +27,7 @@ X
 fi
 
 $N put file:///tmp/eslower < "$HERE/lower/target/armv7-unknown-linux-musleabihf/release/eslower"
+$N put file:///tmp/csslower < "$HERE/csslower/target/armv7-unknown-linux-musleabihf/release/csslower"
 $N put file:///tmp/polyfill.js < "$HERE/polyfill/polyfill.js"
 $N put file:///tmp/eslshim.so < "$HERE/shim/eslshim.so"
 run <<'X'
@@ -38,6 +39,7 @@ mkdir -p /usr/palm/eslower
 # rename, so running processes keep the old inode.
 put() { cp "$1" "$2.new" && chmod "$3" "$2.new" && mv -f "$2.new" "$2" && rm -f "$1"; }
 put /tmp/eslower /usr/palm/eslower/eslower 755
+put /tmp/csslower /usr/palm/eslower/csslower 755
 put /tmp/polyfill.js /usr/palm/eslower/polyfill.js 644
 put /tmp/eslshim.so /usr/lib/eslshim.so 755
 F=/etc/event.d/browserserver

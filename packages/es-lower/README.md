@@ -1,4 +1,4 @@
-# es-lower: modern JavaScript for the TouchPad browser
+# es-lower: modern JavaScript and CSS for the TouchPad browser
 
 Status: **experiment** (2026-12-12). Not baked; nothing in the image uses it yet.
 
@@ -22,6 +22,9 @@ Once per page context, before the page's first script, the shim also runs
 `polyfill.js` (core-js subset, fetch, typed arrays, DOM shims): lowered code needs
 `Promise`, `Map`, `WeakMap`, `Symbol` and the like, and so do many ES5 sites.
 
+The same shim lowers **stylesheets** (see "CSS" below): every `<link>`, `<style>` and
+`@import` goes through `csslower` before WebKit parses it, cached the same way.
+
 ## Pieces
 
 | Dir | What | Build |
@@ -30,7 +33,8 @@ Once per page context, before the page's first script, the shim also runs
 | `shim/` | `eslshim.so`: the `LD_PRELOAD` interposer for BrowserServer | `shim/build.sh` (Palm PDK gcc 4.3.3, Palm's v8.h from `lunace-build/staging`) |
 | `polyfill/` | `polyfill.js` builder: `core-js-modules.json` (target Chrome 9 = V8 2.5), whatwg-fetch, `dom.js` | `npm i && node build.js` in `polyfill/`; the build checks the result parses as ES5 |
 | `tools/` | `install-dev.sh <nduid> [--remove]`: dev install/uninstall over novacom. `sites.sh`: A/B a list of URLs with the shim off/on (screenshots + log). `v8check`: compiles files with the device's own `libv8.so` and prints line:column of any SyntaxError; the only trustworthy "does V8 2.5 parse this" test | `v8check`: see the comment in `v8check.cc` |
-| `css-experiment/` | measuring how much ahead-of-time CSS lowering helps real sites (results in its README) | |
+| `csslower/` | `csslower`: stylesheet on stdin → CSS WebKit 534 can use (Lightning CSS plus text passes, below). `tests/run.sh`: golden cases | `csslower/build.sh [--host]` (same Docker image as eslower; 4 MB) |
+| `css-experiment/` | the offline experiment that came first: how much CSS lowering helps real sites (results in its README) | |
 | `POLYFILLS.md` | table of everything polyfill.js adds | |
 | `tests/` | `syntax-and-apis.html` (30 checks), `corpus.html` (35 popular libraries), `fetch-corpus.sh` (downloads them), `sites.txt` (the 20-site A/B list) | |
 
@@ -133,14 +137,44 @@ explains itself.
 - BigInt literals (`1n`) have no ES5 form; they fail the whole file. eslower writes
   `BigInt("1")`, so the file parses and only BigInt code fails, when it runs.
 
+## CSS
+
+WebKit 534 drops a whole rule or declaration it can't parse, so one modern construct
+costs every style around it. `libWebKitLuna.so` ships with its symbol table, so the
+entry is easy to find: every stylesheet reaches
+`WebCore::CSSParser::parseSheet(CSSStyleSheet*, const String&, int, RuleRangeMap*)`
+(not exported, so `LD_PRELOAD` alone can't interpose it). At load the shim checks
+the first instructions are the expected ones, points them at its own function
+(`ldr pc,[pc,#-4]` plus the address), and keeps a trampoline with the two displaced
+instructions to call the original. The hook converts the UTF-16 sheet text to UTF-8,
+runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a new
+`WTF::String` from WebKit's own `String::fromUTF8`.
+
+`csslower` passes, in order:
+
+| Pass | What | Why |
+|---|---|---|
+| `var()` | resolved from the sheet's global custom properties (`:root`, `html`, `body`, and "theme" classes defining 50+ of them, as vanilla-extract emits), plus those earlier sheets from the same origin defined (the shim keeps them per origin and passes them in) | WebKit 534 has no custom properties; sites like The Verge use thousands |
+| Lightning CSS, target Safari 5 | nesting, media-query ranges, colour syntax, `-webkit-` prefixes including the 2009 `-webkit-box` flexbox | |
+| logical properties | `margin-inline-start` → `margin-left` etc., left-to-right | Lightning CSS's own fallback emits 19 `:lang()` selectors per rule |
+| math | `calc()`/`min()`/`max()`/`clamp()` and `vw`/`vh` folded to px at 1024×768, 1rem = 16px; `width:min(P%,X)` → `width:P%;max-width:X` | none of these exist in WebKit 534 |
+| `aspect-ratio` | `height:0;padding-bottom:N%` (or a px height when the width is px); never on img/video/iframe | image cards collapse to zero height without it |
+| `:is()`/`:where()` | expanded to selector lists; `:not(a,b)` → `:not(a):not(b)` | Lightning CSS's nesting output is full of `:is()` |
+| flex-wrap | `-webkit-box` taken back out of wrapping containers | the 2009 model can't wrap: a wrapping row became one endless line |
+| dedupe | identical adjacent rules dropped | Lightning CSS writes `:-webkit-any()` and `:is()` twins that expand to the same thing |
+
+Switches: `/var/cache/eslower/cssoff` turns only CSS off (`tools/sites.sh <nduid>
+cssoff …` for A/B). `/var/cache/eslower/cssdebug` logs each sheet's origin.
+`/var/cache/eslower/probe.js`, if present, runs in every page after the polyfills (a
+debugging aid: throw an Error and it lands in the log).
+
 ## Hard limits (no polyfill can fix these)
 
 - **Proxy.** Vue 3, Alpine 3, MobX 6 and other Proxy-based reactivity can't run.
   ES5 has no way to trap property access on arbitrary keys.
 - **No SVG, MathML or WebGL in this WebKit build.** `SVGElement` etc. are stubbed so
   `instanceof` tests don't throw; drawing still won't happen.
-- **CSS.** Grid, custom properties and modern flexbox are untouched: the CSS parser is
-  internal to libWebKitLuna, with no clean hook.
+- **CSS Grid** has no WebKit 534 equivalent; grid layouts fall back to block flow.
 - **Regex features** (`u`/`y`/`s` flags, lookbehind, named groups) are only partly
   lowered by SWC.
 - **Speed.** First visit lowers at ~4.5 s per MB of script, blocking the page; cached
@@ -156,7 +190,10 @@ explains itself.
   `/var` or cryptofs would need the upstart job to point `ESL_BIN` there.
 - **Every script compiles twice** (log shows "lowered" then a "cache" hit for the
   same source); worth understanding before measuring speed further.
-- **CSS** is now the bigger gap for real sites, and needs a separate approach.
+- **The CSS hook patches libWebKitLuna code at load** (two instructions at
+  `CSSParser::parseSheet`). It checks the bytes first and leaves any other build
+  alone, but a shipping version should be a static patch in the CE libWebKitLuna,
+  like the emoji font slot, rather than a runtime write to a code page.
 - **Exception logging** sets `SetCaptureStackTraceForUncaughtExceptions` for the
   whole BrowserServer; cheap, but a dev feature, and it should be behind a flag in a
   release build.

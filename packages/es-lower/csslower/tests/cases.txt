@@ -1,0 +1,18 @@
+# input ==> expected output (csslower, host build). Run: tests/run.sh
+.a:is(.b .c):hover{color:red} ==> .b .a.c:hover{color:red}
+:is(:is(.s ul) details) summary{color:red} ==> .s ul details summary{color:red}
+.p :is(h1,h2)>a{color:red} ==> .p h1>a,.p h2>a{color:red}
+.h:not(:is(:hover,:focus)):after{color:red} ==> .h:not(:hover):not(:focus):after{color:red}
+.q{display:flex;flex-wrap:wrap} ==> .q{-webkit-flex-wrap:wrap;flex-wrap:wrap;display:-webkit-flex;display:flex}
+.q{display:flex;flex-direction:column} ==> .q{-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;display:-webkit-box;display:-webkit-flex;display:flex}
+@media (width >= 600px){.r{color:red}} ==> @media (min-width:600px){.r{color:red}}
+.a{margin-inline-start:4px;padding-inline:1px 2px;text-align:start} ==> .a{text-align:left;margin-left:4px;padding-left:1px;padding-right:2px}
+:root{--c:red;--w:10px}.a{color:var(--c);width:var(--w,5px);height:var(--nope)} ==> .a{color:red;width:10px}
+.a{aspect-ratio:5/4} ==> .a{aspect-ratio:5/4;height:0;padding-bottom:80%}
+.c img{aspect-ratio:1} ==> .c img{aspect-ratio:1}
+.d{width:300px;aspect-ratio:3 / 2} ==> .d{aspect-ratio:3/2;width:300px;height:200px}
+.a{width:min(100%,1200px)} ==> .a{width:100%;max-width:1200px}
+.a{font-size:clamp(1rem,2vw + .5rem,2rem)} ==> .a{font-size:28.48px}
+.a{height:100vh;padding:0 calc(50vw - 300px)} ==> .a{height:768px;padding:0 212px}
+.a{margin:calc(100% - 20px)} ==> .a{margin:calc(100% - 20px)}
+.u{color:red}@layer base{.l{color:blue}}@media print{@layer x{.m{color:green}}} ==> .l{color:#00f}.u{color:red}@media print{.m{color:green}}
