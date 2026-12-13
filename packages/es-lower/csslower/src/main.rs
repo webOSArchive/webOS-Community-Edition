@@ -14,9 +14,11 @@
 //! Exits 1 if the sheet can't be handled; the shim then keeps the original.
 //! Context in and out: see run().
 
-use lightningcss::properties::custom::{TokenList, TokenOrValue};
+use lightningcss::properties::custom::{CustomPropertyName, TokenList, TokenOrValue};
 use lightningcss::properties::Property;
-use lightningcss::rules::CssRule;
+use lightningcss::declaration::DeclarationBlock;
+use lightningcss::media_query::MediaList;
+use lightningcss::rules::{media::MediaRule, CssRule, CssRuleList};
 use lightningcss::stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet};
 use lightningcss::targets::{Browsers, Targets};
 use lightningcss::traits::ToCss;
@@ -110,6 +112,26 @@ fn split_ws(v: &str) -> Vec<String> {
     out
 }
 
+/// A real custom property (--name). Lightning CSS also files every property it
+/// does not know (float, clear, zoom, ...) as Property::Custom, with an Unknown
+/// name: those are ordinary declarations and must be kept.
+fn dashed(p: &Property) -> bool {
+    matches!(p, Property::Custom(c) if matches!(c.name, CustomPropertyName::Custom(_)))
+}
+
+fn print_unknown(rules: &[CssRule]) {
+    for r in rules {
+        match r {
+            CssRule::Style(sr) => for d in sr.declarations.declarations.iter().chain(sr.declarations.important_declarations.iter()) {
+                if let Property::Custom(c) = d { if let CustomPropertyName::Unknown(n) = &c.name { eprintln!("unknown {}", n.0); } }
+            },
+            CssRule::Media(m) => print_unknown(&m.rules.0),
+            CssRule::Supports(m) => print_unknown(&m.rules.0),
+            _ => {}
+        }
+    }
+}
+
 fn is_global_selector(sel: &str, ncustom: usize) -> bool {
     sel.split(',').all(|s| matches!(s.trim(), ":root" | "html" | "body" | "*" | ":host"))
         || (ncustom >= THEME_MIN_PROPS
@@ -118,15 +140,20 @@ fn is_global_selector(sel: &str, ncustom: usize) -> bool {
 }
 
 fn collect_globals<'i>(ss: &StyleSheet<'i>, vars: &mut Vars<'i>) {
-    for rule in &ss.rules.0 {
+    collect_rules(&ss.rules.0, vars)
+}
+
+fn collect_rules<'i>(rules: &[CssRule<'i>], vars: &mut Vars<'i>) {
+    for rule in rules {
         if let CssRule::Style(sr) = rule {
             let decls: Vec<&Property> = sr.declarations.declarations.iter()
                 .chain(sr.declarations.important_declarations.iter()).collect();
-            let ncustom = decls.iter().filter(|p| matches!(p, Property::Custom(_))).count();
+            let ncustom = decls.iter().filter(|p| dashed(p)).count();
             if ncustom == 0 { continue; }
             let sel = match sr.selectors.to_css_string(PrinterOptions::default()) { Ok(s) => s, Err(_) => continue };
             if !is_global_selector(&sel, ncustom) { continue; }
             for p in decls {
+                if !dashed(p) { continue; }
                 if let Property::Custom(c) = p {
                     let name = c.name.as_ref().to_string();
                     // first theme wins for a name; :root/html/body override themes
@@ -160,7 +187,18 @@ fn unlayer<'i>(rules: &mut Vec<CssRule<'i>>, top: bool) {
     *rules = layered;
 }
 
-fn subst<'i>(tl: &TokenList<'i>, vars: &Vars<'i>, depth: u32) -> Option<TokenList<'i>> {
+/// Where var() looks names up: a media block's own definitions first (when the
+/// rule is lowered for that block), then the sheet's global ones.
+#[derive(Clone, Copy)]
+struct Scope<'a, 'i> { top: Option<&'a Vars<'i>>, base: &'a Vars<'i> }
+
+impl<'a, 'i> Scope<'a, 'i> {
+    fn get(&self, name: &str) -> Option<&'a TokenList<'i>> {
+        self.top.and_then(|t| t.get(name)).or_else(|| self.base.get(name))
+    }
+}
+
+fn subst<'i>(tl: &TokenList<'i>, vars: Scope<'_, 'i>, depth: u32) -> Option<TokenList<'i>> {
     if depth > 16 { return None; }
     let mut out = Vec::with_capacity(tl.0.len());
     for t in &tl.0 {
@@ -194,12 +232,17 @@ fn has_var(tl: &TokenList) -> bool {
     })
 }
 
-struct VarPass<'a, 'i> { vars: &'a Vars<'i>, resolved: usize, dropped: usize }
+struct VarPass<'a, 'i> { vars: Scope<'a, 'i>, resolved: usize, dropped: usize }
 
 impl<'a, 'i> VarPass<'a, 'i> {
     fn fix(&mut self, list: &mut Vec<Property<'i>>) {
         list.retain_mut(|p| match p {
-            Property::Custom(_) => false,          // WebKit 534 ignores them; less to parse
+            p if dashed(p) => false,               // WebKit 534 ignores them; less to parse
+            // a property Lightning CSS doesn't know: keep it, resolving var() in it
+            Property::Custom(c) if has_var(&c.value) => match subst(&c.value, self.vars, 0) {
+                Some(v) => { c.value = v; self.resolved += 1; true }
+                None => { self.dropped += 1; false }
+            },
             Property::Unparsed(u) if has_var(&u.value) => match subst(&u.value, self.vars, 0) {
                 Some(v) => { u.value = v; self.resolved += 1; true }
                 None => { self.dropped += 1; false }
@@ -207,6 +250,107 @@ impl<'a, 'i> VarPass<'a, 'i> {
             _ => true,
         });
     }
+}
+
+/// One declaration with var() in it, resolved in `scope`: Some(resolved), or None
+/// when a name has no value there. Declarations without var() give None too.
+fn resolve_one<'i>(p: &Property<'i>, scope: Scope<'_, 'i>) -> Option<Property<'i>> {
+    match p {
+        Property::Custom(c) if !dashed(p) && has_var(&c.value) => {
+            let mut c2 = c.clone();
+            c2.value = subst(&c.value, scope, 0)?;
+            Some(Property::Custom(c2))
+        }
+        Property::Unparsed(u) if has_var(&u.value) => {
+            let mut u2 = u.clone();
+            u2.value = subst(&u.value, scope, 0)?;
+            Some(Property::Unparsed(u2))
+        }
+        _ => None,
+    }
+}
+
+fn uses_var(p: &Property) -> bool {
+    match p {
+        Property::Custom(c) => !dashed(p) && has_var(&c.value),
+        Property::Unparsed(u) => has_var(&u.value),
+        _ => false,
+    }
+}
+
+fn prop_css(p: &Property, important: bool) -> String {
+    p.to_css_string(important, PrinterOptions::default()).unwrap_or_default()
+}
+
+/// Custom properties redefined inside top-level @media blocks (Apple: a gallery
+/// tile 930px wide, 688px under max-width:1068px). Resolving only the global value
+/// gives the widest layout at every width. So:
+/// - a top-level rule that uses such a name gets, after it, a copy of just the
+///   declarations that come out differently, inside that same @media (in source
+///   order, so a later block still wins, as the original :root overrides did);
+/// - a rule already inside @media Q is resolved with Q's own definitions first.
+/// Returns how many copies were made.
+fn media_vars<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>) -> usize {
+    // (query text, query, that block's definitions), merged by query text
+    let mut blocks: Vec<(String, MediaList<'i>, Vars<'i>)> = Vec::new();
+    for r in rules.iter() {
+        if let CssRule::Media(m) = r {
+            let mut v: Vars = HashMap::new();
+            collect_rules(&m.rules.0, &mut v);
+            if v.is_empty() { continue; }
+            let text = m.query.to_css_string(PrinterOptions::default()).unwrap_or_default();
+            match blocks.iter_mut().find(|b| b.0 == text) {
+                Some(b) => b.2.extend(v),
+                None => blocks.push((text, m.query.clone(), v)),
+            }
+        }
+    }
+    if blocks.is_empty() { return 0; }
+    let mut copies = 0;
+    let mut out = Vec::with_capacity(rules.len());
+    for mut r in rules.drain(..) {
+        let mut extra = Vec::new();
+        match &mut r {
+            CssRule::Style(sr) => {
+                let d = &sr.declarations;
+                if d.declarations.iter().chain(d.important_declarations.iter()).any(uses_var) {
+                    let gscope = Scope { top: None, base };
+                    for (_, query, mv) in &blocks {
+                        let mscope = Scope { top: Some(mv), base };
+                        let pick = |list: &Vec<Property<'i>>, imp: bool| -> Vec<Property<'i>> {
+                            list.iter().filter(|p| uses_var(p)).filter_map(|p| {
+                                let m = resolve_one(p, mscope)?;
+                                let g = resolve_one(p, gscope);
+                                if g.as_ref().map(|g| prop_css(g, imp)) == Some(prop_css(&m, imp)) { None } else { Some(m) }
+                            }).collect()
+                        };
+                        let nd = pick(&d.declarations, false);
+                        let ni = pick(&d.important_declarations, true);
+                        if nd.is_empty() && ni.is_empty() { continue; }
+                        let mut copy = sr.clone();
+                        copy.declarations = DeclarationBlock { declarations: nd, important_declarations: ni };
+                        copy.rules = CssRuleList(Vec::new());
+                        extra.push(CssRule::Media(MediaRule {
+                            query: query.clone(), rules: CssRuleList(vec![CssRule::Style(copy)]), loc: sr.loc,
+                        }));
+                        copies += 1;
+                    }
+                }
+            }
+            CssRule::Media(m) => {
+                let text = m.query.to_css_string(PrinterOptions::default()).unwrap_or_default();
+                if let Some(b) = blocks.iter().find(|b| b.0 == text) {
+                    let mut vp = VarPass { vars: Scope { top: Some(&b.2), base }, resolved: 0, dropped: 0 };
+                    let _ = m.rules.visit(&mut vp);
+                }
+            }
+            _ => {}
+        }
+        out.push(r);
+        out.extend(extra);
+    }
+    *rules = out;
+    copies
 }
 
 impl<'a, 'i> Visitor<'i> for VarPass<'a, 'i> {
@@ -755,6 +899,7 @@ fn run(input: &str) -> Result<String, String> {
     // pass 1: var()
     let mut ss = StyleSheet::parse(src, popts()).map_err(|e| e.to_string())?;
     unlayer(&mut ss.rules.0, true);
+    if std::env::var_os("ESL_UNKNOWN").is_some() { print_unknown(&ss.rules.0); }
     let ctx_ss = StyleSheet::parse(&ctx_src, popts()).ok();
     let mut vars: Vars = HashMap::new();
     if let Some(c) = &ctx_ss { collect_globals(c, &mut vars); }
@@ -779,7 +924,8 @@ fn run(input: &str) -> Result<String, String> {
     }
     if !mine.is_empty() { mine = format!(":root{{{}}}", mine); }
     let _ = before;
-    let mut vp = VarPass { vars: &vars, resolved: 0, dropped: 0 };
+    let mcopies = media_vars(&mut ss.rules.0, &vars);
+    let mut vp = VarPass { vars: Scope { top: None, base: &vars }, resolved: 0, dropped: 0 };
     ss.visit(&mut vp).map_err(|_| "visit".to_string())?;
     let stage1 = ss.to_css(PrinterOptions::default()).map_err(|e| e.to_string())?.code;
     // pass 2: lightningcss lowering + prefixes for Safari 5
@@ -787,12 +933,13 @@ fn run(input: &str) -> Result<String, String> {
     ss2.minify(MinifyOptions { targets: targets(), ..MinifyOptions::default() }).map_err(|e| e.to_string())?;
     let stage2 = ss2.to_css(PrinterOptions { minify: true, targets: targets(), ..PrinterOptions::default() })
         .map_err(|e| e.to_string())?.code;
+    if std::env::var_os("ESL_STAGES").is_some() { eprintln!("stage1: {}\nstage2: {}", stage1, stage2); }
     // passes 3 + 4
     let mut out = text_passes(&stage2);
     if out.is_empty() { out.push_str("/**/"); }   // empty output reads as a failure to the shim
     if !mine.is_empty() { out.push_str(VARS_MARK); out.push_str(&mine); }
     if std::env::var_os("ESL_VERBOSE").is_some() {
-        eprintln!("vars: {} known, {} resolved, {} dropped; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, src.len(), out.len());
+        eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, src.len(), out.len());
     }
     Ok(out)
 }

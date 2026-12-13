@@ -16,3 +16,6 @@
 .a{height:100vh;padding:0 calc(50vw - 300px)} ==> .a{height:768px;padding:0 212px}
 .a{margin:calc(100% - 20px)} ==> .a{margin:calc(100% - 20px)}
 .u{color:red}@layer base{.l{color:blue}}@media print{@layer x{.m{color:green}}} ==> .l{color:#00f}.u{color:red}@media print{.m{color:green}}
+a{float:left;clear:both;zoom:1;color:red;--x:1px} ==> a{float:left;clear:both;zoom:1;color:red}
+:root{--f:right}b{float:var(--f)} ==> b{float:right}
+:root{--w:930px}@media (max-width:1068px){:root{--w:688px}}.t{width:var(--w);color:red} ==> .t{color:red;width:930px}@media (max-width:1068px){.t{width:688px}}
