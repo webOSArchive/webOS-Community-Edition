@@ -1074,6 +1074,9 @@ def main():
         "./usr/palm/applications/com.palm.app.browser/source/URLSearch.js",
         # BrowserServer's job: es-lower's shim joins its LD_PRELOAD
         "./etc/event.d/browserserver",
+        # the browser's Preferences: es-lower's "Modern Polyfills" toggle
+        "./usr/palm/applications/com.palm.app.browser/source/Preferences.js",
+        "./usr/palm/applications/com.palm.app.browser/source/BrowserApp.js",
     ], prefixes=[TRUSTED_PFX, SYSMGR_L10N_PFX, USEARCH_PFX])
 
     def sdata(name):
@@ -1271,6 +1274,29 @@ def main():
                       'export LD_PRELOAD="/usr/lib/libptmalloc3.so /usr/lib/eslshim.so"',
                       "browserserver LD_PRELOAD", count=1)
     w("etc/event.d/browserserver", bs, 0o644)
+    # Preferences > Content: "Modern Polyfills", right below Enable JavaScript. A
+    # system preference (ceModernPolyfills, kept by systemservice); the shim reads
+    # it from systemprefs.db and passes pages through when it is false. Absent =
+    # on, so the toggle starts on.
+    BPREF = "usr/palm/applications/com.palm.app.browser/source/Preferences.js"
+    js = sdata("./" + BPREF).decode("utf-8")
+    js = sure_replace(js,
+        '\t\t\t\t\t\t{kind: "ToggleButton", name: "enableJavascript", onChange: "togglePreferenceClick", preference: "enableJavascript", type: "Browser"}\n'
+        '\t\t\t\t\t]},\n',
+        '\t\t\t\t\t\t{kind: "ToggleButton", name: "enableJavascript", onChange: "togglePreferenceClick", preference: "enableJavascript", type: "Browser"}\n'
+        '\t\t\t\t\t]},\n'
+        '\t\t\t\t\t{kind: "LabeledContainer", caption: $L("Modern Polyfills"), components: [\n'
+        '\t\t\t\t\t\t{kind: "ToggleButton", name: "ceModernPolyfills", state: true, onChange: "togglePreferenceClick", preference: "ceModernPolyfills", type: "System"}\n'
+        '\t\t\t\t\t]},\n',
+        "browser Preferences.js Modern Polyfills toggle", count=1)
+    w(BPREF, js, 0o644)
+    BAPP = "usr/palm/applications/com.palm.app.browser/source/BrowserApp.js"
+    js = sdata("./" + BAPP).decode("utf-8")
+    js = sure_replace(js,
+        '\t\t\t"flashplugins",\n\t\t\t"click2play"\n',
+        '\t\t\t"flashplugins",\n\t\t\t"click2play",\n\t\t\t"ceModernPolyfills"\n',
+        "browser BrowserApp.js system preference keys", count=1)
+    w(BAPP, js, 0o644)
 
     # No "Dismissing Cards" tutorial: LunaSysMgr shows it on the first card
     # launch unless this marker exists (CardWindowManager reads

@@ -123,8 +123,59 @@ static void on_message(Handle<Message> m, Handle<Value>) {
 }
 
 // /var/cache/eslower/off present: pass everything through untouched (A/B and kill switch).
+// The browser's Preferences > "Modern Polyfills" toggle: system preference
+// ceModernPolyfills (systemservice keeps them in this world-readable sqlite file).
+// Absent = on. Read through the device's own libsqlite3, again only when the file
+// changes; a busy or unreadable database keeps the last answer.
+static const char* PREFS_DB = "/var/luna/preferences/systemprefs.db";
+typedef int (*SqlOpenFn)(const char*, void**, int, const char*);
+typedef int (*SqlPrepFn)(void*, const char*, int, void**, const char**);
+typedef int (*SqlStepFn)(void*);
+typedef const unsigned char* (*SqlTextFn)(void*, int);
+typedef int (*SqlFinFn)(void*);
+typedef int (*SqlCloseFn)(void*);
+
+static bool pref_disabled() {
+    static bool loaded, disabled;
+    static time_t mt; static off_t sz;
+    static SqlOpenFn s_open; static SqlPrepFn s_prep; static SqlStepFn s_step;
+    static SqlTextFn s_text; static SqlFinFn s_fin; static SqlCloseFn s_close;
+    struct stat st;
+    if (stat(PREFS_DB, &st) != 0) return disabled;
+    if (loaded && st.st_mtime == mt && st.st_size == sz) return disabled;
+    if (!s_open) {
+        void* h = dlopen("libsqlite3.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (!h) return disabled;
+        s_open = (SqlOpenFn)dlsym(h, "sqlite3_open_v2");
+        s_prep = (SqlPrepFn)dlsym(h, "sqlite3_prepare_v2");
+        s_step = (SqlStepFn)dlsym(h, "sqlite3_step");
+        s_text = (SqlTextFn)dlsym(h, "sqlite3_column_text");
+        s_fin = (SqlFinFn)dlsym(h, "sqlite3_finalize");
+        s_close = (SqlCloseFn)dlsym(h, "sqlite3_close");
+        if (!s_open || !s_prep || !s_step || !s_text || !s_fin || !s_close) { s_open = 0; return disabled; }
+    }
+    void* db = 0;
+    if (s_open(PREFS_DB, &db, 1 /* SQLITE_OPEN_READONLY */, 0) == 0 && db) {
+        void* stmt = 0;
+        if (s_prep(db, "SELECT value FROM Preferences WHERE key='ceModernPolyfills'", -1, &stmt, 0) == 0 && stmt) {
+            int rc = s_step(stmt);
+            if (rc == 100 /* SQLITE_ROW */) {
+                const unsigned char* v = s_text(stmt, 0);
+                disabled = v && strstr((const char*)v, "false");
+                loaded = true; mt = st.st_mtime; sz = st.st_size;
+            } else if (rc == 101 /* SQLITE_DONE: no such key */) {
+                disabled = false;
+                loaded = true; mt = st.st_mtime; sz = st.st_size;
+            }
+            s_fin(stmt);
+        }
+        s_close(db);
+    }
+    return disabled;
+}
+
 static bool switched_off() {
-    return exists(std::string(home_dir) + "/off");
+    return exists(std::string(home_dir) + "/off") || pref_disabled();
 }
 
 static const char* css_bin_path;
@@ -581,6 +632,5 @@ static void install_css_hook() {
 
 __attribute__((constructor)) static void esl_ctor() {
     cfg_init();
-    if (switched_off()) return;
     install_css_hook();
 }

@@ -12,6 +12,7 @@ works: [packages/es-lower/README.md](../packages/es-lower/README.md).
 | rootfs `/usr/palm/eslower/seed/` | eslower, csslower, polyfill.js, xz-compressed; MD5SUMS; VERSION (content hash) | 3.6 MB |
 | rootfs `/usr/palm/eslower/seed.sh`, `/etc/event.d/ce-eslower-seed` | the boot job that unpacks the seed into cryptofs | 3 KB |
 | rootfs `/etc/event.d/browserserver` | stock job, `LD_PRELOAD` gains `/usr/lib/eslshim.so` | edit |
+| rootfs browser `source/Preferences.js`, `source/BrowserApp.js` | the **Modern Polyfills** toggle, below Enable JavaScript | edit |
 | `/media/cryptofs/eslower/` | the helpers (12 MB) and the cache (up to 48 MB), written on the device | — |
 
 Rootfs cost **3.8 MB** (the unpacked helpers would have been 19.4 MB, more than half
@@ -69,6 +70,46 @@ current it costs 50 ms.
   offsets differ from what the shim expects (offsets read from `eslshim.cc`). Without
   it, a rebuilt WebKit would turn CSS lowering off silently.
 
+## The off switch: Preferences > Modern Polyfills
+
+Added 2026-12-12 at the user's request: on by default, right below Enable
+JavaScript. It is a system preference, `ceModernPolyfills`, set through
+systemservice like the Flash toggle beside it, and listed in BrowserApp's system keys
+so the toggle shows the stored state. The shim reads it from
+`/var/luna/preferences/systemprefs.db` (world-readable) through the device's
+libsqlite3, again only when that file changes. A missing key means on; `false`
+switches off scripts, polyfills and stylesheets. The change applies to the next page
+load with no restart, and the CSS hook stays installed either way. A Full Erase
+resets it to on. `/media/cryptofs/eslower/off` still works as a second switch.
+
+Checked on device C by screenshot:
+- the toggle shows ON with no key stored;
+- after `setPreferences {"ceModernPolyfills": false}` it shows OFF, and the test page
+  fails like stock 3.2.0;
+- back to true, every check passes again.
+
+The tap itself was not exercised: TouchPad touch input goes through hidd, so it
+can't be synthesised over novacom. The tap calls the same stock code path the Flash
+toggle uses, but one tap by hand belongs in the regression pass.
+
+## Smoke test (2026-12-12, after the toggle)
+
+GitHub repo page, BBC and Wikipedia render with lowering on, and the Help app opens.
+BrowserServer: no crashes. The two respawns in the log are its normal "last client
+disconnected" exits.
+
+## 16-site A/B (CSS lowering off vs on, scripts lowered in both)
+
+| Result | Sites |
+|---|---|
+| Better | Amazon (broken → a real storefront), Wikipedia, GitHub, Reddit, NPR (columns), BBC |
+| Same | Hacker News, Google, webosarchive.org; archive.org and Mastodon blank either way (scripts) |
+| Worse | weather.gov (nav collapses into a column), apple.com and homedepot.com (render zoomed out) |
+
+The zoom-out on Apple and Home Depot is probably the same cause as GitHub's: a row
+that no longer shrinks. Before 3.3.0, find out whether a cheap rule fixes those three,
+or accept them with the toggle as the way out.
+
 ## Before the 3.3.0 bake
 
 1. **Regression pass on the device** (nothing is proven until these are looked at):
@@ -79,18 +120,20 @@ current it costs 50 ms.
    - third-party web-view apps, Atlas first; the user to name the rest;
    - one session of ordinary browsing for crashes (`/var/log/messages`, rdxd reports
      for BrowserServer).
-2. **The user's call: is a file the only off switch?** Today it is
-   `/media/cryptofs/eslower/off`. A user hurt by one site has no way out without a
-   shell. Options: ship as is and document it; or a toggle in the browser's
-   Preferences scene (com.palm.app.browser is already a CE-edited app; the toggle
-   writes or removes the file). Recommendation: the toggle, small and self-contained.
-3. **Test-plan entries** for TEST-PLAN.md, below, for the user to merge (that file
+2. **The three regressions** above (weather.gov, apple.com, homedepot.com): fix or
+   accept.
+3. **`eslower` panics leave crash reports.** SWC panicked on a few site scripts
+   during the A/B: `RDXD19`–`21` "eslower SIGABRT" under `/var/log/reports/librdx`.
+   Each case is handled (the script stays unlowered and is remembered), but users
+   shouldn't collect crash reports for it. Build with `panic = "unwind"` and catch it
+   in `main` (exit 1).
+4. **Test-plan entries** for TEST-PLAN.md, below, for the user to merge (that file
    is edited alongside).
-4. **KNOWN-ISSUES / release notes:** what stays unsupported. CSS Grid (falls back to
+5. **KNOWN-ISSUES / release notes:** what stays unsupported. CSS Grid (falls back to
    block flow), `:has()`, `@container`, Proxy-based frameworks (Vue 3, Alpine 3),
    Intl, `window.crypto`. Very heavy sites (The Verge) are slow. The first visit to a
    site pays for lowering: GitHub ~3.6 s, then cached.
-5. **The OpenSSL ClientHello change** (OpenSSL-legacyWebOS eded911) is a separate
+6. **The OpenSSL ClientHello change** (OpenSSL-legacyWebOS eded911) is a separate
    item: still waiting on the app list (FeedSpider 2, Plex, MeTube, the video
    player) if it is to ride the same OTA.
 
@@ -104,8 +147,9 @@ current it costs 50 ms.
   github.com repo page styled (horizontal nav, file list in a box, README styled).
 - USB drive mode with a browser card open: browsing continues unlowered; leaving USB
   mode, lowering resumes without a restart.
-- `touch /media/cryptofs/eslower/off`: pages behave as on 3.2.0. Remove it: lowering
-  is back.
+- Browser > Preferences: "Modern Polyfills" sits below Enable JavaScript and is ON.
+  Tap it OFF and reload the test page: it fails like 3.2.0. Tap it ON and reload: all
+  PASS.
 - Help and System Updates' release notes display normally.
 
 ## Risks
