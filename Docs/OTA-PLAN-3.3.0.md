@@ -49,7 +49,7 @@ image **600122** (its own bake and payload). Older origins (070, 105, 120) go
 through 121 first unless the user wants direct routes again.
 
 **AT&T (user, 2026-12-13): no AT&T bake until the Wi-Fi image is 100% done and
-tested.** Wi-Fi image: 600206 (`webosdoctorp330hstnh-ce-600206.jar`; 600128 + the OTA origin lists for 600121/600122 and step_kernel; marks jump to 6002xx, user 2026-12-13); 600128 passed 188/0; 600127 passed 188/0, app SSL checks clean; 600125 passed 185/0 and its hand tests; 600126 186/1 (the status race, fixed in 600127).
+tested.** Wi-Fi image: 600207 (`webosdoctorp330hstnh-ce-600207.jar`; 600128 + the OTA origin lists for 600121/600122, step_kernel and feed_btgamepad; marks jump to 6002xx, user 2026-12-13); 600128 passed 188/0; 600127 passed 188/0, app SSL checks clean; 600125 passed 185/0 and its hand tests; 600126 186/1 (the status race, fixed in 600127).
 
 ## 3. Per-item packaging notes
 

@@ -401,6 +401,34 @@ image_owns() {
 # put the stock WebKit bytes back and delete the image's CE-Emoji.ttf, and the
 # image would lose emoji. Seen on a 3.1.0 daily driver whose files were already
 # byte-identical to 3.2.0's. Drop each record whose file is now the image's.
+# The Bluetooth gamepad package (Preware, org.webosarchive.btgamepad) saved the
+# image's own shim when it was installed over an image that bakes one, and its
+# prerm copies that saved shim back when the package is removed. After an
+# update the saved copy is the OLD image's: on 3.2.0 -> 3.3.0, removing the
+# package would put 3.2.0's 1.1.0 shim over 3.3.0's 1.3.0. Make the saved copy
+# this image's (its md5 is in the image's own md5sums, and the payload has
+# just written it to /usr/lib).
+feed_btgamepad() {
+    _img=/var/palm/org.webosarchive.btgamepad/libpmbtgamepad.so.image
+    [ -f $_img ] || return 0
+    _want=$(awk '$2 == "*./usr/lib/libpmbtgamepad.so" { print $1 }' \
+            /usr/lib/ipkg/info/org.webosarchive.ce-files.md5sums 2>/dev/null)
+    [ -n "$_want" ] || return 0
+    [ "$(md5of $_img)" = "$_want" ] && return 0
+    if [ "$(md5of /usr/lib/libpmbtgamepad.so)" != "$_want" ]; then
+        log "feeds: the gamepad package's saved shim is not this image's, and /usr/lib's is not either -- left alone"
+        return 0
+    fi
+    if cp -f /usr/lib/libpmbtgamepad.so $_img.new && [ "$(md5of $_img.new)" = "$_want" ]; then
+        mv -f $_img.new $_img
+        log "feeds: the gamepad package's saved shim is now this image's (removing the package keeps it)"
+        return 0
+    fi
+    rm -f $_img.new
+    log "feeds: could not refresh the gamepad package's saved shim -- will try next boot"
+    return 1
+}
+
 feed_emoji() {
     _st=/var/palm/org.webosarchive.emoji.state
     _font=/usr/share/fonts/CE-Emoji.ttf
@@ -466,6 +494,7 @@ step_feeds() {
         log "feeds: removed the cryptofs copy of $_app ($_cv) that the baked $_bv shadows"
     done
     feed_emoji
+    _fb=0; feed_btgamepad || _fb=1
     rm -f $APPS/usr/palm/applications/com.palm.app.photos/source/*.webosce-orig 2>/dev/null
     _left=$(ls /usr/lib/gstreamer-0.10/*.webosce-orig \
                /usr/palm/applications/com.palm.app.videoplayer/*.webosce-orig \
@@ -485,7 +514,7 @@ step_feeds() {
     else
         log "feeds: status entries not checked (no seed script section, or no status file)"
     fi
-    return 0
+    return $_fb
 }
 
 # ----------------------------------------------------------------- gst ----
