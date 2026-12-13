@@ -222,3 +222,34 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
 6. Payloads 121 → new and 122 → new (AT&T), signing, bench, lived-in device.
 7. Release notes and KNOWN-ISSUES for 3.3.0; testers; GA after the user's app
    testing.
+
+## 6. Status, 2026-12-13: Wi-Fi OTA live for one device, soak before GA
+
+- **Image:** 600207 (`webosdoctorp330hstnh-ce-600207.jar`, sha256 31cc2c52…). Fresh flash on
+  c37f7a34: `ce-test-full.sh` 188/0.
+- **OTA 600121 → 600207:** payload `ce-ota-600121-600207.ipk` (27.3 MB, sha256 f6f73e63…),
+  manifest `600121-600207` signed and deployed; `releases.json` on the host offers it to
+  d3a223af only. Ran through production on d3a223af: Install Now 16:03, ramdisk 16:04,
+  3.3.0 at 16:06:58, `ce-ota-finish` "finished and verified" 16:08:53. Kernel is 3.3.0's
+  (07cf43b3, audio fix: the first kernel delivered by OTA); the gamepad package's saved
+  shim was refreshed to 3.3.0's; / went 89% → 82% (104 MB free). Suite 182/2, both from the
+  device's history (crash reports dated Dec 9–12; Preware's btgamepad in status).
+- **Soak:** the user daily-drives d3a223af (OTA'd) and c37f7a34 (flashed) for a while. With
+  no major issues, GA as a Christmas present: change the entry to `"devices": "*"` on the
+  host. Nothing else to build for GA.
+- **Fixed on the way (all committed):**
+  - `make-payload.py` cd53dd5: `space.rootfs_growth` is the PEAK growth floored at 0.
+    3.3.0 frees room (net −42 MB); OTA Ready 3.0.0 refuses a negative figure as "manifest
+    not understood" and offers nothing. `sign-manifest.py` (exploration 36ccd08) now
+    refuses what field clients refuse.
+  - `ce-ota-finish`: origin lists for 600121/600122, `step_kernel` (drops the audio-test
+    package's stale kernel backup), `feed_btgamepad` (f6e3083; refreshes the gamepad
+    package's saved shim).
+  - OTA Ready 3.0.1 (published by the user): battery minimum shown as 50% not 0.5%;
+    Install Now waits for a battery reading (an unknown level skipped the 50% check and
+    armed at 27%).
+- **Open, not blocking:** `ce-ota-finish`'s seed step logs "kept the device's own" for a
+  file `ce-cryptofs-seed` is writing at the same moment (both unpack the same 3.3.0
+  dictionaries; the result is correct). Wording/lock follow-up only.
+- **Still to do:** AT&T 3.3.0 (bake + 600122 payload; free-space target) only after Wi-Fi
+  GA; release notes and KNOWN-ISSUES for 3.3.0.
