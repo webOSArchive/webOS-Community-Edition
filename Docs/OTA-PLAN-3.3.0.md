@@ -17,12 +17,12 @@ Decided by the user on 2026-12-13:
 | 1 | es-lower: modern JS and CSS in the browser, polyfills, the Modern Polyfills switch, the Facebook mobile site | packages/es-lower, bake tier (b6309ff) | packaged and wired into the bake; hand checks open (§3) |
 | 2 | Bluetooth gamepad 1.3.0 (DualShock 4 v2, d-pad and stick, disconnects, reconnects) | AddToImage/PatchOrReplace/org.webosarchive.btgamepad_1.3.0_armv7.ipk | bake reads it (this commit); 1.1.0 removed |
 | 3 | Kernel audio fix: UberKernel 3.0.5-93 plus the WM8994 FLL relock | packages/uberkernel-audiotest (2e2a9ca, b06846e) | passed listening steps 1-9; baked from 600123 (prebuilt uImage, d88efd6) |
-| 4 | OpenSSL: an honest modern ClientHello (Akamai and others stop blocking) | ../OpenSSL-legacyWebOS eded911 | browser-tls13 1.1.2 + curl-tls13 1.0.1 rebuilt with eded911's libssl, same versions (OpenSSL repo 7ececf8, local; a feed release needs a bump); baked from 600124. Plus f6ebc14 (repo 46f45f5, local): certificates installed with Certificate Manager are found again (0.9.8-hash links; self-signed and private-CA mail servers failed since 3.2.0); for the next bake |
+| 4 | OpenSSL: an honest modern ClientHello (Akamai and others stop blocking) | ../OpenSSL-legacyWebOS eded911 | browser-tls13 1.1.2 + curl-tls13 1.0.1 rebuilt with eded911's libssl, same versions (OpenSSL repo 7ececf8, local; a feed release needs a bump); baked from 600124. Plus f6ebc14 (repo 46f45f5, local): certificates installed with Certificate Manager are found again (0.9.8-hash links; self-signed and private-CA mail servers failed since 3.2.0); baked from 600126 |
 | 5 | Password Show/Hide (Enyo patch 0018 from Lunacy) | system/ (Enyo core + Wi-Fi, passcode, accounts, captive portal) | baked from 600124; renders on device C; tap test and the smartKey check open |
 | 6 | Charger banner: "Third Party Charger Detected" | system/ PowerdService.js (fc70f8e, 29fc778) | baked from 600123; test with a real non-HP charger |
 | 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | baked from 600123 (ipk rebuilt at 3.2.0) |
 | 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
-| 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | staged for the next bake (not in 600125); a preload installs on first boot only, so OTA devices need their own route |
+| 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | baked from 600126; a preload installs on first boot only, so OTA devices need their own route |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See
@@ -46,7 +46,7 @@ image **600122** (its own bake and payload). Older origins (070, 105, 120) go
 through 121 first unless the user wants direct routes again.
 
 **AT&T (user, 2026-12-13): no AT&T bake until the Wi-Fi image is 100% done and
-tested.** Wi-Fi test image: 600125 (`webosdoctorp330hstnh-ce-600125.jar`).
+tested.** Wi-Fi test image: 600126 (`webosdoctorp330hstnh-ce-600126.jar`); 600125 passed 185/0 and its hand tests.
 
 ## 3. Per-item packaging notes
 
