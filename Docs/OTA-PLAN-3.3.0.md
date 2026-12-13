@@ -23,6 +23,7 @@ Decided by the user on 2026-12-13:
 | 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | baked from 600123 (ipk rebuilt at 3.2.0) |
 | 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
 | 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | baked from 600126; a preload installs on first boot only, so OTA devices need their own route |
+| 10 | First-boot status race (a fresh flash lost 1-2 of the 14 CE status stanzas; 600126 lost Calculator and ntpdate-sync) | bake.py (preware-seed.sh lock + `check`; the seed job checks all 14), ce-ota/ce-preload-versions.sh (same lock) | fixed for the bake after 600126; lock proven on device C (6/6 lost without it, 0/10 with); confirm with a fresh flash |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See

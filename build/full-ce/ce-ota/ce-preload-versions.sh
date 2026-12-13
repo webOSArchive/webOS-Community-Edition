@@ -48,6 +48,11 @@ busy() {
     return 1
 }
 
+# preware-seed.sh appends to the same file at first boot. Rewriting it while
+# that runs loses its appends (600121 lost Videos, 600126 Calculator), so both
+# take this lock (mkdir is atomic; /tmp, so a dead holder is gone at reboot).
+LOCK=/tmp/ce-ipkg-status.lock
+
 PENDING=0
 one_pass() {
     PENDING=0
@@ -64,6 +69,7 @@ one_pass() {
                "$APPS/usr/palm/applications/$_pkg/appinfo.json" 2>/dev/null | head -1)
         [ -n "$_own" ] && ver_lt "$_have" "$_own" || continue
         busy && { PENDING=$((PENDING+1)); continue; }
+        mkdir $LOCK 2>/dev/null || { PENDING=$((PENDING+1)); continue; }
         _n=$(grep -c '^Package:' "$STATUS")
         awk -v p="$_pkg" -v v="$_own" '$1 == "Package:" { on = ($2 == p) }
             on && $1 == "Version:" { print "Version: " v; on = 0; next } { print }' "$STATUS" > "$T" 2>/dev/null
@@ -75,6 +81,7 @@ one_pass() {
             PENDING=$((PENDING+1))
         fi
         rm -f "$T" "$STATUS.ce-new"
+        rmdir $LOCK 2>/dev/null
     done
 }
 

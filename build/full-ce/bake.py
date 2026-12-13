@@ -1907,12 +1907,11 @@ def main():
       "        # still-baked packages were never seeded -- caught on 600037:\n"
       "        # arch.conf 13:33 (postinst), govnah/synergy stanzas 0. The script is\n"
       "        # idempotent, so running it when either half is missing is safe.\n"
-      "        _st=/media/cryptofs/apps/usr/lib/ipkg/status\n"
       "        _need=0\n"
       "        [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] || _need=1\n"
-      "        for _p in org.webosinternals.govnah com.palm.synergy.generic; do\n"
-      "            grep -q \"^Package: $_p$\" \"$_st\" 2>/dev/null || _need=1\n"
-      "        done\n"
+      "        # Every CE stanza, not two: a first-boot write race drops one at\n"
+      "        # random (Calculator on 600126), and this is what puts it back.\n"
+      "        sh /usr/palm/ce-seed/preware-seed.sh check || _need=1\n"
       "        if [ \"$_need\" = 1 ]; then\n"
       "            log \"seeding Preware feeds + CE status stanzas (its own postinst logic)\"\n"
       "            sh /usr/palm/ce-seed/preware-seed.sh >> \"$LOG\" 2>&1 \\\n"
@@ -2068,7 +2067,7 @@ def main():
       "    if [ -f \"$FLAG\" ] \\\n"
       "       && seed_present \\\n"
       "       && [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] \\\n"
-      "       && grep -q \"^Package: org.webosinternals.govnah$\" /media/cryptofs/apps/usr/lib/ipkg/status 2>/dev/null \\\n"
+      "       && sh /usr/palm/ce-seed/preware-seed.sh check \\\n"
       "       && pidof imtransport > /dev/null 2>&1 \\\n"
       "       && case \"$(/sbin/initctl status org.webosinternals.ipkgservice 2>&1)\" in \\\n"
       "            *\"(start) running\"*) true ;; *) false ;; esac; then\n"
@@ -3477,6 +3476,16 @@ def main():
     for pname, pdesc in EXTRA_PATCH_SEED.items():
         seed_specs.append((pname, ati_ipk(POR, pname), pdesc))
 
+    # Shared with ce-preload-versions.sh (STATUS_LOCK there): mkdir is atomic.
+    # In /tmp, so a holder that dies leaves nothing past a reboot.
+    STATUS_LOCK_SH = (
+        "L=/tmp/ce-ipkg-status.lock\n"
+        "_w=0\n"
+        "until mkdir $L 2>/dev/null; do\n"
+        '   _w=$((_w+1)); [ $_w -ge 60 ] && { echo "status lock held for 60s -- going ahead"; L=; break; }\n'
+        "   sleep 1\n"
+        "done\n"
+        "[ -n \"$L\" ] && trap 'rmdir $L 2>/dev/null' EXIT\n")
     stanzas = ""
     for pkg, sipk, pdesc in seed_specs:
         arch = os.path.basename(sipk).rsplit("_", 1)[-1][:-len(".ipk")]
@@ -3507,9 +3516,29 @@ def main():
       "# Do not edit: change Preware's postinst, or bake.py.\n"
       "\n"
       "APPS=/media/cryptofs/apps\n"
+      "# check: exit 0 only when every CE status stanza is present (writes nothing)\n"
+      'if [ "$1" = check ]; then\n'
+      "   for _p in " + " ".join(pkg for pkg, _i, _d in seed_specs) + " ; do\n"
+      '      grep -q "^Package: $_p$" $APPS/usr/lib/ipkg/status 2>/dev/null || exit 1\n'
+      "   done\n"
+      "   exit 0\n"
+      "fi\n"
       '[ -d "$APPS" ] || { echo "no $APPS -- cryptofs not ready"; exit 1; }\n'
       "\n"
       + ver_block + cfg_block + "\n"
+      # The status file has three writers at first boot: ipkg (app-install's
+      # preload pass rewrites the whole file), ce-preload-versions (rewrites it
+      # too) and these appends. An append that lands while another writer has
+      # the file read lands in the old copy and is lost: 600121 and 600126 each
+      # dropped one stanza that way (Videos, Calculator). CE's two writers share
+      # a lock; both wait out a running install.
+      + STATUS_LOCK_SH +
+      "_w=0\n"
+      "while pidof ipkg ipkg-cl > /dev/null 2>&1 \\\n"
+      "      || ps 2>/dev/null | grep -q '[a]pp-install\\|[A]pplicationInstallerUtility'; do\n"
+      '   _w=$((_w+1)); [ $_w -ge 120 ] && { echo "an install still running after 120s -- going ahead"; break; }\n'
+      "   sleep 1\n"
+      "done\n"
       + stanzas +
       # Report what was actually seeded. The job used to log "govnah=N synergy=N"
       # with the two names hardcoded; the list has since grown to include the

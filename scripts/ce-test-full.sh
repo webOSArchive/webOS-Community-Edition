@@ -157,6 +157,16 @@ for pk in org.webosinternals.preware org.webosinternals.govnah com.palm.synergy.
   c=$(grep -c "^Package: $pk\$" $STATUS 2>/dev/null)
   [ "$c" = "1" ] && P "6   status stanza $pk (1)" || F "6   status stanza $pk = $c (want 1)"
 done
+# Every stanza the image seeds, read from its own preware-seed.sh (read-only:
+# never run that script here). The first-boot write race dropped ntpdate-sync
+# on 600126 too, and the list above did not include it.
+_bad=""; _n=0
+for pk in $(sed -n 's/^ *echo "Package: \([^"]*\)"$/\1/p' /usr/palm/ce-seed/preware-seed.sh 2>/dev/null); do
+  _n=$((_n+1))
+  [ "$(grep -c "^Package: $pk\$" $STATUS 2>/dev/null)" = "1" ] || _bad="$_bad $pk"
+done
+[ $_n -gt 0 ] && [ -z "$_bad" ] && P "6   all $_n seeded status stanzas present once" \
+  || F "6   seeded status stanzas missing or doubled ($_n listed):${_bad:- none listed}"
 for pk in com.webosarchive.usbsettings org.webosarchive.btgamepad; do
   c=$(grep -c "^Package: $pk\$" $STATUS 2>/dev/null)
   [ "$c" = "0" ] && P "6   $pk correctly absent from ipkg status" || F "6   $pk present in status ($c)"
