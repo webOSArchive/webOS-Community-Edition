@@ -834,6 +834,58 @@ def symlink(relpath, target):
     log(f"  symlink /{relpath} -> {target}")
 
 
+def pack_cryptofs_seed(epoch):
+    """/usr/palm/ce-seed/cryptofs/ -> cryptofs.tar.xz + cryptofs.list, tree removed.
+
+    / must stay under 90% used (the user, 2026-12-13), and the seed is 59 MB of
+    files that only ever get copied into cryptofs (the Synergy runtime, smartKey's
+    dictionaries, ...): xz brings it to about 13 MB. ce-cryptofs-seed and
+    ce-ota-finish unpack it; the list (md5, size, path per file) is what they
+    verify against, and what make-payload.py finish-list reads in a later OTA.
+    The device's /usr/bin/xz is xz-embedded's decoder: CRC32 checks only, and a
+    1 MiB dictionary is what es-lower's seed proved. Deterministic: sorted
+    names, root:root, mtime = the build epoch (busybox tar complains about 0)."""
+    import tarfile, lzma, io
+    rel = "usr/palm/ce-seed/cryptofs"
+    root = os.path.join(OUT_ROOT, rel)
+    if not os.path.isdir(root):
+        sys.exit("ERROR: no cryptofs seed tree to pack")
+    files = []
+    for dp, dns, fns in os.walk(root):
+        dns.sort()
+        for fn in sorted(fns):
+            full = os.path.join(dp, fn)
+            arc = os.path.relpath(full, root)
+            if os.path.islink(full):
+                sys.exit(f"ERROR: symlink in the cryptofs seed (cryptofs holds none): {arc}")
+            if " " in arc:
+                sys.exit(f"ERROR: a seed path with a space, which the device jobs cannot read: {arc}")
+            files.append((arc, full))
+    bio = io.BytesIO()
+    lines = []
+    with tarfile.open(fileobj=bio, mode="w", format=tarfile.GNU_FORMAT) as t:
+        for arc, full in files:
+            data = open(full, "rb").read()
+            ti = tarfile.TarInfo(arc)
+            ti.size = len(data)
+            ti.mode = 0o755 if os.stat(full).st_mode & 0o111 else 0o644
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = "root"
+            ti.mtime = int(epoch)
+            t.addfile(ti, io.BytesIO(data))
+            lines.append(f"{md5(data)} {len(data)} {arc}")
+    raw = bio.getvalue()
+    xz = lzma.compress(raw, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32,
+                       filters=[{"id": lzma.FILTER_LZMA2,
+                                 "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 1 << 20}])
+    if lzma.decompress(xz) != raw:
+        sys.exit("ERROR: the packed seed does not decompress to itself")
+    shutil.rmtree(root)
+    w(rel + ".tar.xz", xz, 0o644)
+    w(rel + ".list", "\n".join(lines) + "\n", 0o644)
+    log(f"  cryptofs seed: {len(files)} files, {len(raw)//1024} KB -> {len(xz)//1024} KB xz")
+
+
 def bake_tree(srcroot, quiet=True, destprefix=""):
     """Bake an extracted payload tree into the overlay (at identical paths, or
     under destprefix). Skips the _ar scratch dir. Files keep exec-ness
@@ -1254,6 +1306,20 @@ def main():
             full = os.path.join(dp, fn)
             rel = os.path.relpath(full, sk_root)
             if rel == "README.md":
+                continue
+            # The dictionaries (26 MB) live in cryptofs, not on / (which must stay
+            # under 90% used): they ride in the compressed CE seed, and / keeps a
+            # symlink per file at the path the service reads. Per file, not per
+            # directory: an OTA payload cannot turn a directory into a symlink,
+            # and stock owns /usr/palm/smartkey/hunspell (basicGrammar.aff, which
+            # stays). Until the seed lands (after first use) the service finds no
+            # dictionary and corrects nothing; the seed job restarts it.
+            d_, f_ = os.path.split(rel)
+            if d_ in ("usr/palm/smartkey/skd", "usr/palm/smartkey/hunspell") \
+                    and f_ != "basicGrammar.aff":
+                sub = d_.rsplit("/", 1)[1]
+                wcopy(f"usr/palm/ce-seed/cryptofs/smartkey/{sub}/{f_}", full, 0o644)
+                symlink(rel, f"/media/cryptofs/smartkey/{sub}/{f_}")
                 continue
             wcopy(rel, full, 0o750 if rel == "usr/bin/SmartKeyService" else 0o644)
     # 7c) es-lower: modern JavaScript and CSS for the browser (packages/es-lower).
@@ -1771,7 +1837,27 @@ def main():
       "console none\n"
       "\n"
       "script\n"
-      "    SEED=/usr/palm/ce-seed/cryptofs\n"
+      "    # The seed is one xz tar (bake.py packs /usr/palm/ce-seed/cryptofs at the\n"
+      "    # end of the bake, to keep / under 90% used) plus a list of what is in\n"
+      "    # it: md5, size, path. /usr/bin/xz is a minimal decoder (stdin to stdout).\n"
+      "    SEEDX=/usr/palm/ce-seed/cryptofs.tar.xz\n"
+      "    LIST=/usr/palm/ce-seed/cryptofs.list\n"
+      "    HEAL=/media/cryptofs/.ce-seed-heal\n"
+      "    sz() { ls -ln \"$1\" 2>/dev/null | awk '{print $5}'; }\n"
+      "    # every seed path whose size in cryptofs is not the seed's\n"
+      "    miss() {\n"
+      "        while read _m _s _p; do\n"
+      "            [ \"$(sz \"/media/cryptofs/$_p\")\" = \"$_s\" ] || echo \"$_p\"\n"
+      "        done < \"$LIST\"\n"
+      "    }\n"
+      "    # cheap (no reads): is every seed file at least there?\n"
+      "    seed_present() {\n"
+      "        [ -f \"$LIST\" ] || return 0\n"
+      "        while read _m _s _p; do\n"
+      "            [ -f \"/media/cryptofs/$_p\" ] || return 1\n"
+      "        done < \"$LIST\"\n"
+      "        return 0\n"
+      "    }\n"
       "    FLAG=/var/luna/preferences/ce-cryptofs-seeded\n"
       "    LOG=/var/log/ce-cryptofs-seed.log\n"
       "    log() { echo \"$(date 2>/dev/null) $*\" >> \"$LOG\" 2>/dev/null; }\n"
@@ -1960,6 +2046,7 @@ def main():
       "    # path is preserved: this only fires when the flag is set AND both\n"
       "    # dependents are actually satisfied.\n"
       "    if [ -f \"$FLAG\" ] \\\n"
+      "       && seed_present \\\n"
       "       && [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] \\\n"
       "       && grep -q \"^Package: org.webosinternals.govnah$\" /media/cryptofs/apps/usr/lib/ipkg/status 2>/dev/null \\\n"
       "       && pidof imtransport > /dev/null 2>&1 \\\n"
@@ -1967,7 +2054,7 @@ def main():
       "            *\"(start) running\"*) true ;; *) false ;; esac; then\n"
       "        exit 0\n"
       "    fi\n"
-      "    if [ ! -d \"$SEED\" ]; then kick_dependents; exit 0; fi\n"
+      "    if [ ! -f \"$SEEDX\" ] || [ ! -f \"$LIST\" ]; then kick_dependents; exit 0; fi\n"
       "    # Do NOTHING until first use is finished, and get out of the way FAST.\n"
       "    # The cryptofs store is re-initialized during first-use, so anything\n"
       "    # seeded before that is wiped -- the work is not merely wasted, it is\n"
@@ -2042,33 +2129,39 @@ def main():
       "    # difference between Preware working the moment the user reaches the\n"
       "    # launcher and Preware looking broken for a minute and a half.\n"
       "    kick_ipkg\n"
+      "    did=0\n"
       "    attempt=0\n"
       "    while [ $attempt -lt 5 ]; do\n"
       "        attempt=$((attempt+1))\n"
       "        if [ ! -f \"$FLAG\" ]; then\n"
-      "            # fresh flash (or /var wiped): full overwrite with image content\n"
-      "            for d in \"$SEED\"/*; do\n"
-      "                [ -d \"$d\" ] || continue\n"
-      "                b=$(basename \"$d\")\n"
-      "                mkdir -p \"/media/cryptofs/$b\" || log \"mkdir failed: $b\"\n"
-      "                cp -rf \"$d/.\" \"/media/cryptofs/$b/\" || log \"cp failed: $b\"\n"
-      "            done\n"
+      "            # fresh flash (or /var wiped): unpack the whole seed over cryptofs\n"
+      "            if xz < \"$SEEDX\" | tar xf - -C /media/cryptofs 2>/dev/null; then\n"
+      "                did=1\n"
+      "            else\n"
+      "                log \"unpacking the seed failed\"\n"
+      "            fi\n"
       "        fi\n"
-      "        # restore anything still missing, then VERIFY the whole seed landed\n"
-      "        cd \"$SEED\"\n"
-      "        # SIZE, not existence: a cp that dies mid-write leaves a truncated\n"
+      "        # SIZE, not existence: a write that dies midway leaves a truncated\n"
       "        # file that passes [ -f ] and then SIGBUSes the transport in\n"
       "        # ld-linux when it mmaps a library shorter than its headers claim.\n"
-      "        find . -type f | while IFS= read -r f; do\n"
-      "            rel=${f#./}\n"
-      "            if [ \"$(wc -c < \"$f\" 2>/dev/null)\" != \"$(wc -c < \"/media/cryptofs/$rel\" 2>/dev/null)\" ]; then\n"
-      "                mkdir -p \"/media/cryptofs/$(dirname \"$rel\")\" 2>/dev/null\n"
-      "                cp -f \"$f\" \"/media/cryptofs/$rel\" 2>/dev/null\n"
+      "        # Anything missing or the wrong size: unpack once more to the side\n"
+      "        # and copy just those files.\n"
+      "        missing=$(miss | wc -l)\n"
+      "        if [ \"$missing\" -gt 0 ]; then\n"
+      "            log \"$missing seed file(s) missing or the wrong size -- restoring them\"\n"
+      "            rm -rf \"$HEAL\"\n"
+      "            if mkdir -p \"$HEAL\" && xz < \"$SEEDX\" | tar xf - -C \"$HEAL\" 2>/dev/null; then\n"
+      "                miss | while IFS= read -r p; do\n"
+      "                    mkdir -p \"/media/cryptofs/$(dirname \"$p\")\" 2>/dev/null\n"
+      "                    cp -f \"$HEAL/$p\" \"/media/cryptofs/$p\" 2>/dev/null\n"
+      "                done\n"
+      "                did=1\n"
+      "            else\n"
+      "                log \"unpacking the seed to $HEAL failed\"\n"
       "            fi\n"
-      "        done\n"
-      "        missing=$(find . -type f | while IFS= read -r f; do\n"
-      "            [ \"$(wc -c < \"$f\" 2>/dev/null)\" = \"$(wc -c < \"/media/cryptofs/${f#./}\" 2>/dev/null)\" ] || echo x\n"
-      "        done | wc -l)\n"
+      "            rm -rf \"$HEAL\"\n"
+      "            missing=$(miss | wc -l)\n"
+      "        fi\n"
       "        if [ \"$missing\" -eq 0 ]; then\n"
       "            log \"seed verified complete on attempt $attempt\"\n"
       "            mkdir -p /var/luna/preferences && touch \"$FLAG\"\n"
@@ -2077,6 +2170,11 @@ def main():
       "        log \"attempt $attempt: $missing seed file(s) still missing -- retrying\"\n"
       "        sleep 10\n"
       "    done\n"
+      "    # SmartKeyService started long before cryptofs, found no dictionaries and\n"
+      "    # loads them only at start. Its job respawns it with no limit.\n"
+      "    if [ \"$did\" = 1 ] && killall SmartKeyService 2>/dev/null; then\n"
+      "        log \"restarted SmartKeyService to load its dictionaries\"\n"
+      "    fi\n"
       "    kick_dependents\n"
       "end script\n", 0o644)
 
@@ -5352,6 +5450,7 @@ def main():
     shutil.rmtree(tmp)
     externalise_job_scripts()
     verify_generated_sources()
+    pack_cryptofs_seed(build_epoch)
 
     # Build manifest: BUILDMARK -> the exact inputs this overlay was baked
     # from. git describe covers the tracked tree (--dirty flags uncommitted

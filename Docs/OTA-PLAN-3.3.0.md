@@ -164,10 +164,44 @@ Projection (used = 572 MB minus free; 3.3.0 adds about 4.3 MB):
 | AT&T TouchPad | 94.6% | 95.3% | 91.2% (still over) | **87.3%** |
 
 So the ce-seed alone fixes the Wi-Fi TouchPad but not the AT&T; the AT&T needs
-both, or something else on top (the emoji images, or AT&T-only removals). To reach
-the 15% target the AT&T needs about 59 MB back in total. Every change is measured
-on a device with `df` before and after; the AT&T numbers come from one device
-(6863778a, a daily driver: read only).
+both. The AT&T numbers come from one device (6863778a, a daily driver: read only).
+
+**Decision (user, 2026-12-13): both, on both models.** Built (not baked yet):
+- `bake.py pack_cryptofs_seed()`, the bake's last step, packs everything under
+  /usr/palm/ce-seed/cryptofs into `cryptofs.tar.xz` (xz, 1 MiB dictionary, CRC32,
+  which the device's mini decoder reads) plus `cryptofs.list` (md5, size, path per
+  file), then deletes the tree. The tree now also holds smartKey's `skd/*.skd` and
+  `hunspell/{en,de,fr,es}.{dic,aff}` under `smartkey/`. / keeps a symlink per
+  file at the old path (per file because a payload cannot turn a directory into a
+  symlink; stock's `hunspell/basicGrammar.aff` stays a real file).
+  Measured from device C's files: 62 files, 58.5 MB → 13.1 MB. **Net -45.6 MB on
+  /**, about 82% (Wi-Fi) and 87% (AT&T) after the 3.3.0 additions.
+- `ce-cryptofs-seed`: a fresh flash unpacks the tar over cryptofs. Every run
+  checks each listed file's size and, if any are missing, unpacks again to the
+  side and copies just those. The settled fast path also checks that every listed
+  file exists. After any unpack it restarts SmartKeyService, which loads
+  dictionaries only at start (its job respawns it with no limit).
+- `ce-ota-finish step_seed`: unpacks to /media/cryptofs/.ce-ota-seed and runs the
+  same per-file rules there; also restarts SmartKeyService when it placed smartKey
+  files. `make-payload.py finish-list` reads `cryptofs.list` from 3.3.0+ images,
+  for the OTA after this one.
+- `ce-test-full.sh` checks every listed file's md5 in cryptofs, that the tree is
+  gone from /, and that the dictionaries are symlinks.
+- **Cost:** no auto-correct until the seed lands after first use (the OOBE has
+  none). On a TouchPad the full unpack takes 37-54 s.
+
+Hardware check on device C (3.3.0 layout hand-built from its own files, then put
+back): restore path (13 smartKey files missing) restored them in 70 s, and the
+service came back with `en.skd`; fresh path (no flag) gave 62/62 md5 matches in
+37 s; `step_seed` placed 13, left 49 alone, removed its staging dir. All three
+times `teh` → `the` (auto-accept) answered. busybox tar unlinks before writing,
+so programs running from a seed file keep their old copy (the old `cp -rf`
+truncated in place).
+
+Still to check on the bake: the payload's peak space during install (preinst
+unlinks the 26 MB of smartKey files before tar writes the 13 MB seed, and the old
+32 MB tree goes in postinst), and the AT&T's 15% target, which the 87% misses by
+about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
 
 ## 5. Order of work
 

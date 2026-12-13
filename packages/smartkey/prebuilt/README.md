@@ -10,3 +10,8 @@ The output of `packages/smartkey/build.sh` at device paths. `build/full-ce/bake.
 - `usr/palm/smartkey/DefaultData/`: whitelists, auto-replace and manufacturer words.
 
 The stock `usr/palm/smartkey/XT9/` stays in the image but is unused.
+
+On the image (3.3.0 and later) the `.skd` files and the language `.dic`/`.aff` files do not
+stay on `/`: the bake puts them in the compressed CE seed (`/usr/palm/ce-seed/cryptofs.tar.xz`,
+unpacked into `/media/cryptofs/smartkey/`) and leaves a symlink per file at these paths, to keep
+`/` under 90% used. The paths the service reads do not change.

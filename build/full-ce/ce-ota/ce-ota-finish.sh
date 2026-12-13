@@ -174,12 +174,32 @@ cryptofs_writable() {
 # equal to what an older image seeded -> replace; anything else -> the owner's
 # own, leave it. Files an older image seeded and this one does not -> remove,
 # if untouched.
+#
+# Since 3.3.0 the image carries the seed as one xz tar plus its list (md5, size,
+# path), to keep / under 90% used; it is unpacked beside the store first and the
+# rules above run on that copy. Images before it carried the tree itself.
+SEED_XZ=/usr/palm/ce-seed/cryptofs.tar.xz
+SEED_LIST=/usr/palm/ce-seed/cryptofs.list
+SEED_STAGE=/media/cryptofs/.ce-ota-seed
 step_seed() {
-    _seed=/usr/palm/ce-seed/cryptofs
-    [ -d $_seed ] || return 0
+    rm -rf $SEED_STAGE
+    if [ -f $SEED_XZ ] && [ -f $SEED_LIST ]; then
+        _seed=$SEED_STAGE
+        mkdir -p $_seed || return 1
+        # /usr/bin/xz is a minimal decoder: stdin to stdout, no options
+        if ! xz < $SEED_XZ | tar xf - -C $_seed 2>/dev/null; then
+            log "seed: could not unpack $SEED_XZ"
+            rm -rf $SEED_STAGE
+            return 1
+        fi
+        awk '{ print $3 }' $SEED_LIST | grep -v ' ' > "$T/seed.new"
+    else
+        _seed=/usr/palm/ce-seed/cryptofs
+        [ -d $_seed ] || return 0
+        ( cd $_seed && find . -type f | sed 's#^\./##' | grep -v ' ' ) > "$T/seed.new"
+    fi
     awk '$1 == "S" { print $2 "  " $3 }' $LISTS/from-*.list 2>/dev/null | sort -u > "$T/seed.old"
-    ( cd $_seed && find . -type f | sed 's#^\./##' | grep -v ' ' ) > "$T/seed.new"
-    _bad=0; _put=0; _kept=0
+    _bad=0; _put=0; _kept=0; _sk=0
     while read _p; do
         _src=$_seed/$_p; _dst=/media/cryptofs/$_p
         _want=$(md5of "$_src")
@@ -197,7 +217,9 @@ step_seed() {
         cp -p "$_src" "$_dst.ce-new" 2>/dev/null && mv -f "$_dst.ce-new" "$_dst" 2>/dev/null
         if [ "$(md5of "$_dst")" = "$_want" ]; then _put=$((_put+1)); else
             _bad=$((_bad+1)); rm -f "$_dst.ce-new"; log "seed: FAILED to place $_p"; fi
+        case $_p in smartkey/*) _sk=1 ;; esac
     done < "$T/seed.new"
+    rm -rf $SEED_STAGE
     _gone=0
     while read _m _p; do
         grep -q "^$_p\$" "$T/seed.new" && continue
@@ -205,6 +227,10 @@ step_seed() {
         rm -f "/media/cryptofs/$_p" && _gone=$((_gone+1))
     done < "$T/seed.old"
     log "seed: $_put placed, $_gone removed, $_kept kept as the device's own, $_bad failed"
+    # SmartKeyService loads its dictionaries only at start (its job respawns it)
+    if [ $_sk = 1 ] && killall SmartKeyService 2>/dev/null; then
+        log "seed: restarted SmartKeyService to load its new dictionaries"
+    fi
     [ $_bad -eq 0 ]
 }
 

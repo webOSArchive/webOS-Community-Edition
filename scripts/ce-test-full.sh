@@ -82,6 +82,17 @@ if have /var/log/ce-cryptofs-seed.log; then
 else
   F "1   no ce-cryptofs-seed.log"
 fi
+# 3.3.0+: the seed is one xz tar plus a list (md5 size path); every listed file must be in
+# cryptofs with those bytes (the tar keeps / under 90% used).
+if have /usr/palm/ce-seed/cryptofs.list; then
+  bad=0; nf=0
+  while read _m _s _p; do
+    nf=$((nf+1))
+    [ "$(md5sum "/media/cryptofs/$_p" 2>/dev/null | cut -c1-32)" = "$_m" ] || bad=$((bad+1))
+  done < /usr/palm/ce-seed/cryptofs.list
+  [ $bad -eq 0 ] && P "1   all $nf seed files in cryptofs match the image's list" || F "1   $bad of $nf seed files missing or different in cryptofs"
+  [ -d /usr/palm/ce-seed/cryptofs ] && F "1   the uncompressed seed tree is still on /" || P "1   the seed on / is compressed"
+fi
 # (ce-customization-media-reclaimed is gone: 600115 stopped deleting the staged media, issue #14.)
 for f in ce-cryptofs-deshadowed ce-preloads-deshadowed ce-default-wallpaper; do
   have /var/luna/preferences/$f && P "1   flag $f" || F "1   flag $f MISSING"
@@ -220,6 +231,8 @@ m=$(md5sum /usr/bin/SmartKeyService 2>/dev/null | cut -d' ' -f1)
 # (c4ed085 did, and this line still expected the first build's 97475abd until 2026-11-23).
 [ "$m" = "9a3666fb010c475811c0bf9ed0447697" ] && P "7   SmartKeyService is CE's auto-correct" || F "7   SmartKeyService not CE's (md5 ${m:-none})"
 [ -f /usr/palm/smartkey/skd/en.skd ] && P "7   SmartKey English dictionary present" || F "7   /usr/palm/smartkey/skd/en.skd missing"
+# 3.3.0+: the dictionaries live in cryptofs (seeded); / holds a symlink per file
+[ -L /usr/palm/smartkey/skd/en.skd ] && P "7   SmartKey dictionaries live in cryptofs (symlinks on /)" || I "7   SmartKey dictionaries are on / (image before 3.3.0)"
 r=$( (luna-send -n 1 palm://com.palm.smartKey/search '{"query":"teh"}' </dev/null & p=$!; ( sleep 15; kill $p 2>/dev/null ) & wait $p) 2>/dev/null)
 echo "$r" | grep -q '"str": "the", "sp": true, "auto-accept": true' && P "7   SmartKey corrects teh -> the" || F "7   SmartKey search teh: ${r:-no answer}"
 
