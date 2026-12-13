@@ -59,14 +59,22 @@ through 121 first unless the user wants direct routes again.
   timing comparison.
 
 ### 3.2 Bluetooth gamepad 1.3.0
-- The bake used to take 1.1.0 from AddToImage/NewApps; it now takes the highest
-  version in PatchOrReplace. The baked files are the same two (the shim and the
-  udev rule); 1.3.0's new `jail-input-block.conf` is applied only on the TouchPad
-  Go, so the TouchPad's baked jail config keeps `mount ro /dev/input`.
-- **Open question for the user:** that bind mount is the hazard 1.3.0 removed on the
-  Go: deleting a PDK jail directory while it is mounted deletes the host's real
-  /dev/input nodes (see memory: never rm a jail directory). Should the 3.3.0 bake
-  use the mknod block on the TouchPad too? It needs a PDK-game test with a pad.
+- The bake takes the highest gamepad version in PatchOrReplace (1.3.0). Same
+  two baked files (the shim and the udev rule).
+- **Safe game mount (user, 2026-12-13): the TouchPad uses the mknod block too.**
+  The bake splices the package's own `jail-input-block.conf` (jailer `mknod` for
+  event3-9, mode 666) after `mkdir /dev` in /etc/jail_pdk.conf, instead of 1.1.0's
+  `mount ro /dev/input` bind mount (deleting a jail directory while that is
+  mounted deletes the host's real input nodes).
+- Game ports add the bind mount back in their postinst unless `grep -q "mount ro
+  /dev/input"` matches (Commander Keen 1.6.0 does). The bake adds a comment line
+  carrying that string, so they leave the file alone. Hardware check on device C,
+  2026-12-13: Keen's postinst left jail_pdk.conf unchanged; Keen launched and drew
+  normally; its jail had event3-9 nodes; no /dev/input bind mount in /proc/mounts.
+  **Still owed: a real controller in Keen** (the user's DualShock 4). Better
+  long-term: update the game postinsts to stop patching jail_pdk.conf.
+- An OTA'd device gets the whole new jail_pdk.conf, so lines a game added earlier
+  disappear with the update.
 - Devices that installed 1.3.0 from the feed: its prerm keeps the image's shim if
   an OTA has replaced the live lib, so a later removal does not regress them.
 - The package's description says the fix "will be built into webOS CE 3.2.1".
@@ -121,9 +129,49 @@ An OTA has never shipped a kernel.
 - Hand to Lunacy only finished files (Lunacy takes finished files from apps/ and
   system/).
 
-## 4. Order of work
+## 4. Space on / (hard limit: under 90% used)
 
-1. Kernel rehearsal (§3.3), since it can change the plan.
+The user, 2026-12-13: if / goes past 90% used, the device throws an error
+constantly. "We must not do that." (Memory had said the storage alert watches
+/media/internal; the user's firsthand account wins.)
+
+Today (/ is 572 MB on a TouchPad):
+- Wi-Fi TouchPad on 3.2.0: about 62 MB free, 89% used. Device C with the es-lower
+  dev install: 59 MB free, df shows 90%.
+- AT&T TouchPad after the 3.2.0 OTA: 31 MB free, 94%. **Already over.**
+
+90% used means at least 57.2 MB free. 3.3.0 adds about 4.3 MB (es-lower) plus
+small items, so it has to **free** room, not just avoid growth. Target: 15% free
+(86 MB) on both models after the update, with the payload's own space check
+(growth + largest file + 8 MB) passing on the AT&T.
+
+Largest items on / (device C, du):
+
+| Item | Size | xz, 1 MiB dictionary | Notes |
+|---|---|---|---|
+| /usr/palm/ce-seed/cryptofs (synergy-runtime, synergy-glibc) | 32.0 MB | 8.3 MB | CE's own seed, unpacked to cryptofs; the same xz-seed pattern es-lower uses. **Best candidate: about 24 MB back.** |
+| /usr/lib/luna/customization/copy_binaries (ringtones, wallpapers) | 28.7 MB | 27.4 MB | needed for Full Erase; already compressed formats |
+| /usr/palm/smartkey | 27.2 MB | 5.0 MB | read at run time; would have to move to cryptofs like es-lower's helpers |
+| /usr/palm/ipkgs (staged preloads) | 23 MB | (already gzip) | |
+| Messaging emoji images | 10.8 MB | 4.0 MB (images dir 6.5 MB) | |
+| libcurl duplicates (curl11/ssl11, ssl11dl/ssl11mail) | 1.0 MB | | hard links or one copy when the OpenSSL ipks are rebuilt |
+
+Projection (used = 572 MB minus free; 3.3.0 adds about 4.3 MB):
+
+| | 3.2.0 now | 3.3.0 as is | + xz ce-seed (-23.7 MB) | + smartKey to cryptofs (-22 MB) |
+|---|---|---|---|---|
+| Wi-Fi TouchPad | 89.2% | 90.0% | **85.8%** | 81.9% |
+| AT&T TouchPad | 94.6% | 95.3% | 91.2% (still over) | **87.3%** |
+
+So the ce-seed alone fixes the Wi-Fi TouchPad but not the AT&T; the AT&T needs
+both, or something else on top (the emoji images, or AT&T-only removals). To reach
+the 15% target the AT&T needs about 59 MB back in total. Every change is measured
+on a device with `df` before and after; the AT&T numbers come from one device
+(6863778a, a daily driver: read only).
+
+## 5. Order of work
+
+1. Kernel rehearsal (§3.3), since it can change the plan; space plan (§4).
 2. In parallel: OpenSSL ipks (§3.4), Enyo 0018 (§3.5), the gamepad jail question
    (§3.2).
 3. es-lower hand checks and TEST-PLAN entries; tzdata refresh.

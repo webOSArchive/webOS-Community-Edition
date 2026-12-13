@@ -3903,11 +3903,30 @@ def main():
     wcopy("usr/lib/libpmbtgamepad.so", os.path.join(btf, "libpmbtgamepad.so"), 0o644)
     wcopy("etc/udev/rules.d/99-bt-gamepad.rules",
           os.path.join(btf, "99-bt-gamepad.rules"), 0o644)
-    # jail_pdk.conf: expose /dev/input inside the PDK jail (awk replay: insert
-    # after the `mkdir /dev` line)
+    # jail_pdk.conf: give PDK apps gamepad nodes inside their jail. The package's
+    # own jail-input-block.conf (jailer mknod verbs for event3-9) goes right after
+    # `mkdir /dev`, as its postinst does on the Go. Not `mount ro /dev/input`
+    # (what 1.1.0 did): that bind-mounts the host's /dev/input into the jail, so
+    # deleting a jail directory while it is mounted deletes the device's real
+    # input nodes. The user chose the mknod block for the 3.3.0 TouchPad too.
+    blk_path = os.path.join(btf, "jail-input-block.conf")
+    if not os.path.isfile(blk_path):
+        sys.exit(f"ERROR: {os.path.basename(IPK['bt'])}: no jail-input-block.conf "
+                 "(1.3.0 or later needed for the mknod jail block)")
+    blk = open(blk_path).read()
+    if "mknod /dev/input/event3 c 13 67" not in blk or "mount ro" in "\n".join(
+            l for l in blk.splitlines() if not l.startswith("#")):
+        sys.exit("ERROR: jail-input-block.conf is not the expected mknod block")
     jail = sdata("./etc/jail_pdk.conf").decode()
+    if "/dev/input" in jail:
+        sys.exit("ERROR: stock jail_pdk.conf already mentions /dev/input")
+    # Game ports' postinsts (Commander Keen's, for one) add the bind mount back
+    # unless `grep -q "mount ro /dev/input"` already matches. This comment line
+    # makes it match, so they leave the file alone; jailer skips comments.
+    guard = ("# CE: gamepads come from the mknod block above. Game postinsts check for\n"
+             "# the string 'mount ro /dev/input' and skip their edit when they see it here.\n")
     jail = sure_replace(jail, "\nmkdir /dev\n",
-                        "\nmkdir /dev\nmkdir /dev/input\nmount ro /dev/input\n",
+                        "\nmkdir /dev\n" + blk.rstrip("\n") + "\n" + guard,
                         "jail_pdk.conf mkdir /dev anchor", count=1)
     w("etc/jail_pdk.conf", jail, 0o644)
     # bluetoothtab: let gamepads/mice HID-connect (3 sed replays)
