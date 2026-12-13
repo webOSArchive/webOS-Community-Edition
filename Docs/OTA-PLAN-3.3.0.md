@@ -24,6 +24,8 @@ Decided by the user on 2026-12-13:
 | 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
 | 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | baked from 600126; a preload installs on first boot only, so OTA devices need their own route |
 | 10 | First-boot status race (a fresh flash lost 1-2 of the 14 CE status stanzas; 600126 lost Calculator and ntpdate-sync) | bake.py (preware-seed.sh lock + `check`; the seed job checks all 14), ce-ota/ce-preload-versions.sh (same lock) | baked from 600127; lock proven on device C (6/6 lost without it, 0/10 with); confirm with a fresh flash |
+| 11 | Preware offered "Photos & Videos" 3.2.0 as an update for ~85 s after first use (600127: the staged 3.0.8001 stood until app-install's notification tail ended) | ce-ota/ce-preload-versions.sh, bake.py | waits on ipkg only, 3 s passes until app-install exits; proven on device C (recorded in 2 s, re-applied after a simulated overwrite); baked from 600128 |
+| 12 | About: MAGQ credited (bold) | deviceinfo/about (a303eb2) | baked from 600128 |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See
@@ -47,7 +49,7 @@ image **600122** (its own bake and payload). Older origins (070, 105, 120) go
 through 121 first unless the user wants direct routes again.
 
 **AT&T (user, 2026-12-13): no AT&T bake until the Wi-Fi image is 100% done and
-tested.** Wi-Fi test image: 600127 (`webosdoctorp330hstnh-ce-600127.jar`); 600125 passed 185/0 and its hand tests; 600126 186/1 (the status race, fixed in 600127).
+tested.** Wi-Fi test image: 600128 (`webosdoctorp330hstnh-ce-600128.jar`); 600127 passed 188/0, app SSL checks clean; 600125 passed 185/0 and its hand tests; 600126 186/1 (the status race, fixed in 600127).
 
 ## 3. Per-item packaging notes
 

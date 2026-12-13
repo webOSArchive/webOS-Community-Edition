@@ -3534,8 +3534,9 @@ def main():
       # a lock; both wait out a running install.
       + STATUS_LOCK_SH +
       "_w=0\n"
-      "while pidof ipkg ipkg-cl > /dev/null 2>&1 \\\n"
-      "      || ps 2>/dev/null | grep -q '[a]pp-install\\|[A]pplicationInstallerUtility'; do\n"
+      # ipkg and the installer utility, not app-install as a whole: its
+      # notification tail takes a minute after the last install.
+      "while pidof ipkg ipkg-cl ApplicationInstallerUtility > /dev/null 2>&1; do\n"
       '   _w=$((_w+1)); [ $_w -ge 120 ] && { echo "an install still running after 120s -- going ahead"; break; }\n'
       "   sleep 1\n"
       "done\n"
