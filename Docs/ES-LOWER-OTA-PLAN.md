@@ -110,6 +110,29 @@ The zoom-out on Apple and Home Depot is probably the same cause as GitHub's: a r
 that no longer shrinks. Before 3.3.0, find out whether a cheap rule fixes those three,
 or accept them with the toggle as the way out.
 
+## Facebook (2026-12-12)
+
+m.facebook.com refused the TouchPad by user agent ("not available on this browser").
+The user OK'd a spoof for Facebook only ("facebook is evil, if spoofing is
+necessary, i'm good with that. just want the mobile site."). The shim hooks
+`WebKit::FrameLoaderClient::userAgent(const KURL&)` (0x724e38, prologue checked
+here and by the bake). For facebook.com and fbcdn.net it answers with a KaiOS
+phone's string; every other site keeps the TouchPad's. Off with Modern
+Polyfills. A file `ua-facebook` in the eslower folder replaces the string, for
+trying others.
+
+| String tried | Result on device C |
+|---|---|
+| old iPhone (iOS 9) | m.facebook.com, but a narrow, broken column, even with lowering off |
+| Android 4.4 | mbasic.facebook.com, the same broken column |
+| **KaiOS 2.5** | a proper mobile login page |
+
+The Log In button was invisible (white on white): its blue box is a `:before` sized
+only by `inset`, which WebKit 534 lacks. csslower now expands `inset`,
+`inset-block` and `inset-inline` (the last was coming out as an invalid `-left`).
+Still untested: logging in and using the site. That needs an account, so it's the
+user's test.
+
 ## Before the 3.3.0 bake
 
 1. **Regression pass on the device** (nothing is proven until these are looked at):

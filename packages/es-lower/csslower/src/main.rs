@@ -63,6 +63,29 @@ fn physical(decl: &str, out: &mut Vec<String>) {
             _ => None,
         }
     };
+    // inset (top right bottom left, 1-4 values like margin), inset-inline (left
+    // right), inset-block (top bottom): WebKit 534 knows none of them. Facebook's
+    // buttons draw their background on a :before sized only by inset.
+    let sides: Option<&[&str]> = match n {
+        "inset" => Some(&["top", "right", "bottom", "left"]),
+        "inset-inline" => Some(&["left", "right"]),
+        "inset-block" => Some(&["top", "bottom"]),
+        _ => None,
+    };
+    if let Some(sides) = sides {
+        let v = value.trim();
+        let (v, imp) = match v.strip_suffix("!important") { Some(x) => (x.trim_end(), "!important"), None => (v, "") };
+        let w = split_ws(v);
+        let pick = |i: usize| -> String {
+            let k = if sides.len() == 2 { match w.len() { 1 => 0, _ => i.min(1) } }
+                    else { match (w.len(), i) { (1, _) => 0, (2, 2) => 0, (2, 3) => 1, (3, 3) => 1, (_, i) => i } };
+            w.get(k).cloned().unwrap_or_default()
+        };
+        if (1..=sides.len()).contains(&w.len()) {
+            for (i, side) in sides.iter().enumerate() { out.push(format!("{}:{}{}", side, pick(i), imp)); }
+            return;
+        }
+    }
     let n2 = n.strip_prefix("inset-").map(|r| format!("inset-{}", r)).unwrap_or(n.to_string());
     if let Some(p) = single(&n2) {
         let p = p.strip_prefix("inset-").map(|x| x.to_string()).unwrap_or(p);
@@ -799,7 +822,7 @@ fn fix_block(sel: &str, body: &str) -> String {
         fix_aspect(sel, &mut v);
         v.join(";")
     } else { body.to_string() };
-    let body = &if body.contains("inline") || body.contains("block-") || body.contains("start") || body.contains("end") {
+    let body = &if body.contains("inline") || body.contains("block") || body.contains("inset") || body.contains("start") || body.contains("end") {
         let mut v = Vec::new();
         for d in split_decls(body) { physical(d, &mut v); }
         v.join(";")

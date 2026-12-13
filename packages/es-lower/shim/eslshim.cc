@@ -606,6 +606,82 @@ static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, in
     css_depth--;
 }
 
+// Facebook refuses this browser by user agent ("not available on this browser",
+// decided by the server). Asked for by the user (2026-12-12): for facebook.com and
+// fbcdn.net only, WebKit::FrameLoaderClient::userAgent(const KURL&) answers with a
+// KaiOS phone's string, which gets the light m.facebook.com. (An old iPhone's string
+// gets m.facebook.com too, but a variant that renders as a broken narrow column even
+// unlowered; KaiOS's renders properly.) Requests and
+// navigator.userAgent both come through it, so the server and the page's scripts
+// agree. Off with the Modern Polyfills switch, like everything else here. A file
+// ua-facebook in the eslower folder replaces the string (for trying others).
+typedef void (*UserAgentFn)(WTFString* ret, void* client, const void* kurl);
+static const unsigned OFF_USERAGENT = 0x724e38;
+static UserAgentFn orig_user_agent;
+static const char* FB_UA = "Mozilla/5.0 (Mobile; Nokia_8110_4G; rv:48.0) Gecko/48.0 Firefox/48.0 KAIOS/2.5";
+
+static bool host_is(const std::string& host, const char* dom) {
+    size_t n = strlen(dom);
+    return host.size() >= n && host.compare(host.size() - n, n, dom) == 0
+        && (host.size() == n || host[host.size() - n - 1] == '.');
+}
+
+static bool facebook_url(const void* kurl) {
+    const WTFStringImpl* impl = kurl ? *(WTFStringImpl* const*)kurl : 0;   // KURL: String m_string first
+    if (!impl || !impl->length || impl->length > 4096) return false;
+    std::string u;
+    utf16_to_utf8(impl->data, impl->length > 300 ? 300 : impl->length, u);
+    size_t p = u.find("://");
+    if (p == std::string::npos) return false;
+    size_t e = u.find_first_of("/:?#", p + 3);
+    std::string host = u.substr(p + 3, e == std::string::npos ? std::string::npos : e - p - 3);
+    size_t at = host.rfind('@');
+    if (at != std::string::npos) host = host.substr(at + 1);
+    for (size_t i = 0; i < host.size(); i++) host[i] = tolower((unsigned char)host[i]);
+    return host_is(host, "facebook.com") || host_is(host, "fbcdn.net");
+}
+
+static void hook_user_agent(WTFString* ret, void* client, const void* kurl) {
+    orig_user_agent(ret, client, kurl);
+    if (!facebook_url(kurl) || switched_off()) return;
+    static std::string ua;
+    static time_t checked;
+    time_t now = time(0);
+    if (ua.empty() || now - checked > 10) {          // the override file, looked at every 10 s
+        checked = now;
+        std::string f;
+        if (read_file(std::string(home_dir) + "/ua-facebook", f) && f.size() > 10 && f.size() < 512) {
+            while (!f.empty() && (f[f.size() - 1] == '\n' || f[f.size() - 1] == '\r')) f.resize(f.size() - 1);
+            ua = f;
+        } else ua = FB_UA;
+    }
+    WTFString ns = { 0 };
+    wtf_from_utf8(&ns, ua.data(), ua.size());
+    if (!ns.impl) return;
+    wtf_deref(ret->impl);
+    ret->impl = ns.impl;
+}
+
+// patch fn's first two words to jump to hook; the trampoline runs the two displaced
+// (position-independent) instructions and goes on at fn+8
+static void* patch_entry(unsigned* fn, void* hook, unsigned w0, unsigned w1, const char* what) {
+    if (fn[0] != w0 || fn[1] != w1) { logf("%s: not the expected build, not hooking", what); return 0; }
+    unsigned* t = (unsigned*)mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (t == MAP_FAILED) return 0;
+    t[0] = w0; t[1] = w1;
+    t[2] = 0xe51ff004;                 // ldr pc, [pc, #-4]  -> t[3]
+    t[3] = (unsigned)(fn + 2);
+    __clear_cache((char*)t, (char*)(t + 4));
+    unsigned long pg = (unsigned long)fn & ~4095UL;
+    if (mprotect((void*)pg, 8192, PROT_READ | PROT_WRITE | PROT_EXEC)) { logf("%s: mprotect failed", what); return 0; }
+    fn[1] = (unsigned)hook;
+    fn[0] = 0xe51ff004;                // ldr pc, [pc, #-4]  -> fn[1]
+    __clear_cache((char*)fn, (char*)(fn + 2));
+    mprotect((void*)pg, 8192, PROT_READ | PROT_EXEC);
+    logf("%s hooked", what);
+    return t;
+}
+
 static void install_css_hook() {
     FILE* f = fopen("/proc/self/maps", "r");
     if (!f) return;
@@ -647,6 +723,9 @@ static void install_css_hook() {
     __clear_cache((char*)fn, (char*)(fn + 2));
     mprotect((void*)pg, 8192, PROT_READ | PROT_EXEC);
     logf("css hook installed (libWebKitLuna at %08lx)", base);
+    // push {r4-sl,fp,lr}; sub sp, sp, #148
+    orig_user_agent = (UserAgentFn)patch_entry((unsigned*)(base + OFF_USERAGENT), (void*)hook_user_agent,
+                                               0xe92d4ff0, 0xe24dd094, "facebook user agent");
 }
 
 __attribute__((constructor)) static void esl_ctor() {

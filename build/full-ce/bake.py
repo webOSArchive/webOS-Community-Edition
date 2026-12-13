@@ -4594,9 +4594,10 @@ def main():
     # off. Check the library this bake ships against the shim's own constants.
     shim_src = open(os.path.join(PROJ, "packages/es-lower/shim/eslshim.cc")).read()
     offs = dict((k, int(v, 16)) for k, v in re.findall(
-        r"(OFF_PARSESHEET|OFF_FROMUTF8|OFF_BASEURL) = (0x[0-9a-f]+)", shim_src))
+        r"(OFF_PARSESHEET|OFF_FROMUTF8|OFF_BASEURL|OFF_USERAGENT) = (0x[0-9a-f]+)", shim_src))
     want = [("OFF_PARSESHEET", 0, 0xe92d41f0), ("OFF_PARSESHEET", 1, 0xe59f50cc),
-            ("OFF_FROMUTF8", 0, 0xe92d40f0), ("OFF_BASEURL", 2, 0xe1a00001)]
+            ("OFF_FROMUTF8", 0, 0xe92d40f0), ("OFF_BASEURL", 2, 0xe1a00001),
+            ("OFF_USERAGENT", 0, 0xe92d4ff0), ("OFF_USERAGENT", 1, 0xe24dd094)]
     for k, i, insn in want:
         if k not in offs:
             sys.exit(f"ERROR: es-lower: {k} not found in eslshim.cc")
