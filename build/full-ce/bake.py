@@ -146,8 +146,10 @@ CE_VERSION = "3.3.0"
 # release it belongs to: 3.1.0 used 6000xx (shipped 600070/600071); 3.2.0
 # starts at 600100. The counter still only goes up -- the OTA fingerprint
 # keys on it -- so a release's floor only ever lifts it. (600078 was the one
-# 3.2.0 bake made before this floor existed.)
-MARK_FLOOR = {"3.2.0": 600100}
+# 3.2.0 bake made before this floor existed.) Minor versions jump by 100
+# (user, 2026-12-13): 3.3.0 is 6002xx. Its first six bakes (600123-600128)
+# were made before this floor, so 3.3.0 continues at 600206.
+MARK_FLOOR = {"3.2.0": 600100, "3.3.0": 600206}
 LUNACE = os.path.join(SIBLINGS, "LunaCE")
 
 ATI = os.path.join(PROJ, "AddToImage")

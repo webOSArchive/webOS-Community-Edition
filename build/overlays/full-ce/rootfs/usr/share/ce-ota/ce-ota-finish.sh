@@ -15,6 +15,7 @@
 #   gst     the GStreamer registry, which caches the plugin the image replaced
 #   media   the default wallpaper, staged for a copy that runs once per flash
 #   logo    bootie's still logo in NVRAM, which only the Doctor writes
+#   kernel  the audio test package's backup of the kernel an update replaced
 #   cleanup the update ramdisk left in /boot and the payload left where it
 #           was staged
 #
@@ -553,6 +554,30 @@ step_cleanup() {
     [ $_left -eq 0 ]
 }
 
+# -------------------------------------------------------------- kernel ----
+# The UberKernel Audio Test package (Preware, org.webosarchive.kernels.
+# uberkernel-tpce-audiotest) backed up the kernel it replaced, and its prerm
+# copies that backup back when the package is removed while its own kernel is
+# in /boot. An update that brings a kernel makes the backup stale: 3.3.0's
+# kernel is byte for byte the test package's, so removing the package after
+# the update would put the old kernel back and lose the audio fix. Once the
+# running kernel is not the backed-up one, drop the backup; the prerm then
+# keeps the current kernel (it checks for exactly that). The package record
+# stays, and removing it in Preware is harmless.
+step_kernel() {
+    _bak=/var/palm/org.webosarchive.kernels.uberkernel-tpce-audiotest
+    [ -d $_bak ] || return 0
+    _cur=$(md5of /boot/uImage-2.6.35-palm-tenderloin)
+    [ -n "$_cur" ] || return 0
+    for _f in $_bak/*; do
+        [ -f "$_f" ] && [ "$(md5of "$_f")" = "$_cur" ] && return 0     # the backup IS the kernel
+    done
+    rm -rf $_bak
+    [ -d $_bak ] && { log "kernel: could not remove the audio test package's stale backup"; return 1; }
+    log "kernel: removed the audio test package's backup of the old kernel (removing the package now keeps this kernel)"
+    return 0
+}
+
 # ---------------------------------------------------------------- main ----
 step_logo
 
@@ -570,6 +595,7 @@ if [ "$(cat $FLAG 2>/dev/null)" != "$MARK" ]; then
     step_feeds || _fail=$((_fail+1))
     step_gst   || _fail=$((_fail+1))
     step_media || _fail=$((_fail+1))
+    step_kernel || _fail=$((_fail+1))
     step_cleanup || _fail=$((_fail+1))
     if [ $_fail -eq 0 ]; then
         echo "$MARK" > $FLAG
