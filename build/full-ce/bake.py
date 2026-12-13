@@ -141,7 +141,7 @@ ROOTFS_TGZ = os.path.join(WORK, "webos", "nova-cust-image-topaz.rootfs.tar.gz")
 # The release this image is: /etc/palm-build-info PRODUCT_VERSION_STRING is
 # "webOS CE <CE_VERSION>" (tier 19). 3.1.0 shipped as 600070/600071 -- tag
 # 3.1.0-CE-Release.
-CE_VERSION = "3.2.0"
+CE_VERSION = "3.3.0"
 # Each major release gets its own block of BUILDMARKs so a mark says which
 # release it belongs to: 3.1.0 used 6000xx (shipped 600070/600071); 3.2.0
 # starts at 600100. The counter still only goes up -- the OTA fingerprint
