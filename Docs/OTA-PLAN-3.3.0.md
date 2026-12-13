@@ -18,12 +18,12 @@ Decided by the user on 2026-12-13:
 | 2 | Bluetooth gamepad 1.3.0 (DualShock 4 v2, d-pad and stick, disconnects, reconnects) | AddToImage/PatchOrReplace/org.webosarchive.btgamepad_1.3.0_armv7.ipk | bake reads it (this commit); 1.1.0 removed |
 | 3 | Kernel audio fix: UberKernel 3.0.5-93 plus the WM8994 FLL relock | packages/uberkernel-audiotest (2e2a9ca, b06846e) | passed listening steps 1-9; baked from 600123 (prebuilt uImage, d88efd6) |
 | 4 | OpenSSL: an honest modern ClientHello (Akamai and others stop blocking) | ../OpenSSL-legacyWebOS eded911 | browser-tls13 1.1.2 + curl-tls13 1.0.1 rebuilt with eded911's libssl, same versions (OpenSSL repo 7ececf8, local; a feed release needs a bump); baked from 600124. Plus f6ebc14 (repo 46f45f5, local): certificates installed with Certificate Manager are found again (0.9.8-hash links; self-signed and private-CA mail servers failed since 3.2.0); baked from 600126 |
-| 5 | Password Show/Hide (Enyo patch 0018 from Lunacy) | system/ (Enyo core + Wi-Fi, passcode, accounts, captive portal); first use's five password fields via build/community-firstuse/oobe/Signin-oobe.patch (for the bake after 600126) | baked from 600124; renders on device C; tap test and the smartKey check open |
+| 5 | Password Show/Hide (Enyo patch 0018 from Lunacy) | system/ (Enyo core + Wi-Fi, passcode, accounts, captive portal); first use's five password fields via build/community-firstuse/oobe/Signin-oobe.patch (baked from 600127) | baked from 600124; renders on device C; tap test and the smartKey check open |
 | 6 | Charger banner: "Third Party Charger Detected" | system/ PowerdService.js (fc70f8e, 29fc778) | baked from 600123; test with a real non-HP charger |
 | 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | baked from 600123 (ipk rebuilt at 3.2.0) |
 | 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
 | 9 | App Catalog 6.4.0 (was 6.3.3000) | AddToImage/PreInstall/com.palm.app.enyo-findapps_6.4.0_all.ipk | baked from 600126; a preload installs on first boot only, so OTA devices need their own route |
-| 10 | First-boot status race (a fresh flash lost 1-2 of the 14 CE status stanzas; 600126 lost Calculator and ntpdate-sync) | bake.py (preware-seed.sh lock + `check`; the seed job checks all 14), ce-ota/ce-preload-versions.sh (same lock) | fixed for the bake after 600126; lock proven on device C (6/6 lost without it, 0/10 with); confirm with a fresh flash |
+| 10 | First-boot status race (a fresh flash lost 1-2 of the 14 CE status stanzas; 600126 lost Calculator and ntpdate-sync) | bake.py (preware-seed.sh lock + `check`; the seed job checks all 14), ce-ota/ce-preload-versions.sh (same lock) | baked from 600127; lock proven on device C (6/6 lost without it, 0/10 with); confirm with a fresh flash |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See
@@ -47,7 +47,7 @@ image **600122** (its own bake and payload). Older origins (070, 105, 120) go
 through 121 first unless the user wants direct routes again.
 
 **AT&T (user, 2026-12-13): no AT&T bake until the Wi-Fi image is 100% done and
-tested.** Wi-Fi test image: 600126 (`webosdoctorp330hstnh-ce-600126.jar`); 600125 passed 185/0 and its hand tests.
+tested.** Wi-Fi test image: 600127 (`webosdoctorp330hstnh-ce-600127.jar`); 600125 passed 185/0 and its hand tests; 600126 186/1 (the status race, fixed in 600127).
 
 ## 3. Per-item packaging notes
 

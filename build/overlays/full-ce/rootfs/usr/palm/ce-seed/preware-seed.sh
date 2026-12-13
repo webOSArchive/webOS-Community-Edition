@@ -7,6 +7,13 @@
 # Do not edit: change Preware's postinst, or bake.py.
 
 APPS=/media/cryptofs/apps
+# check: exit 0 only when every CE status stanza is present (writes nothing)
+if [ "$1" = check ]; then
+   for _p in org.webosinternals.govnah com.palm.synergy.generic com.palm.app.backup com.palm.app.videos com.palm.app.calculator org.webosinternals.browser-tls13 org.webosinternals.downloadmgr-tls13 org.webosinternals.luna-tls13 org.webosinternals.mail-tls13 com.palm.rootcertsupdate org.webosarchive.media-tls13 org.webosinternals.curl-tls13 org.webosinternals.ntpdate-sync org.webosinternals.patches.notifications-advanced-reset-options ; do
+      grep -q "^Package: $_p$" $APPS/usr/lib/ipkg/status 2>/dev/null || exit 1
+   done
+   exit 0
+fi
 [ -d "$APPS" ] || { echo "no $APPS -- cryptofs not ready"; exit 1; }
 
 # Extract the OS version for the version-specific patch and kernel feeds.
@@ -207,6 +214,19 @@ if [ "`ls $APPS/etc/ipkg/*.new`" ] ; then
 fi
 
 
+L=/tmp/ce-ipkg-status.lock
+_w=0
+until mkdir $L 2>/dev/null; do
+   _w=$((_w+1)); [ $_w -ge 60 ] && { echo "status lock held for 60s -- going ahead"; L=; break; }
+   sleep 1
+done
+[ -n "$L" ] && trap 'rmdir $L 2>/dev/null' EXIT
+_w=0
+while pidof ipkg ipkg-cl > /dev/null 2>&1 \
+      || ps 2>/dev/null | grep -q '[a]pp-install\|[A]pplicationInstallerUtility'; do
+   _w=$((_w+1)); [ $_w -ge 120 ] && { echo "an install still running after 120s -- going ahead"; break; }
+   sleep 1
+done
 if ! grep -q "^Package: org.webosinternals.govnah$" $APPS/usr/lib/ipkg/status 2>/dev/null ; then
    mkdir -p $APPS/usr/lib/ipkg
    {

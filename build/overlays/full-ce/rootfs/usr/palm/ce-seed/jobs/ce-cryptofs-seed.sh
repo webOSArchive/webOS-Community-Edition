@@ -53,12 +53,11 @@
         # still-baked packages were never seeded -- caught on 600037:
         # arch.conf 13:33 (postinst), govnah/synergy stanzas 0. The script is
         # idempotent, so running it when either half is missing is safe.
-        _st=/media/cryptofs/apps/usr/lib/ipkg/status
         _need=0
         [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] || _need=1
-        for _p in org.webosinternals.govnah com.palm.synergy.generic; do
-            grep -q "^Package: $_p$" "$_st" 2>/dev/null || _need=1
-        done
+        # Every CE stanza, not two: a first-boot write race drops one at
+        # random (Calculator on 600126), and this is what puts it back.
+        sh /usr/palm/ce-seed/preware-seed.sh check || _need=1
         if [ "$_need" = 1 ]; then
             log "seeding Preware feeds + CE status stanzas (its own postinst logic)"
             sh /usr/palm/ce-seed/preware-seed.sh >> "$LOG" 2>&1 \
@@ -214,7 +213,7 @@
     if [ -f "$FLAG" ] \
        && seed_present \
        && [ -f /media/cryptofs/apps/etc/ipkg/arch.conf ] \
-       && grep -q "^Package: org.webosinternals.govnah$" /media/cryptofs/apps/usr/lib/ipkg/status 2>/dev/null \
+       && sh /usr/palm/ce-seed/preware-seed.sh check \
        && pidof imtransport > /dev/null 2>&1 \
        && case "$(/sbin/initctl status org.webosinternals.ipkgservice 2>&1)" in \
             *"(start) running"*) true ;; *) false ;; esac; then
