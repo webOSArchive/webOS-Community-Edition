@@ -189,6 +189,22 @@ def ati_ipk(folder, pkgprefix):
     return max(cands, key=lambda p: _verkey(p, pkgprefix))
 
 
+# Password Show/Hide (Lunacy's Enyo patch 0018, from webOS-ports/enyo-1.0 4efd9b9),
+# applied to the stock Enyo and kept as finished files in system/. The core build is
+# what apps load (framework/build); source/ is its readable twin. credentials.js
+# (accounts library, tier 11d) and CaptivePortalControl.js (sure_replace) get their
+# one-line `revealable: true` where those files are already handled.
+ENYO_FW = "usr/palm/frameworks/enyo/0.10/framework"
+ENYO_REVEAL_FILES = [ENYO_FW + "/" + f for f in (
+    "build/enyo-build.js", "build/enyo-build.css",
+    "lib/authlib/source/SetPasswordDialog.js", "lib/wifi/wifi.js",
+    "source/palm/controls/input/PasswordInput.js",
+    "source/palm/themes/Onyx/css/PasswordInput.css",
+    "source/palm/themes/Onyx/depends.js",
+    "source/resources/de.json", "source/resources/es.json",
+    "source/resources/fr.json", "source/resources/it.json")]
+
+
 def inputs_stamp():
     """sha256 over (relpath, sha256) of EVERY file under AddToImage/ plus the
     LunaCE binary -- the complete input set, not just the ipks bake.py names.
@@ -208,7 +224,8 @@ def inputs_stamp():
                 d = hashlib.sha256(f.read()).hexdigest()
             entries.append((os.path.relpath(full, PROJ), d))
     # source files outside AddToImage that bake.py splices into the image
-    for rel in ("packages/webos-chat/imwrap-resident-wait.block",
+    for rel in tuple("system/" + f for f in ENYO_REVEAL_FILES) + (
+                "packages/webos-chat/imwrap-resident-wait.block",
                 "build/full-ce/emoji-font/CE-Emoji.ttf",
                 "build/full-ce/emoji-font/OFL.txt",
                 "build/full-ce/emoji-font/webkit_fallback_patch.py",
@@ -2944,7 +2961,7 @@ def main():
     lib_strings = [f for f in lib_done if f not in lib_icons]
     lib_want = sorted(f"resources/{n}.json" for n in
                       ("de", "en", "en_ca", "es", "es_es", "fr", "fr_ca", "it")) + [
-                          "source/add-account.js", "source/util.js"]
+                          "source/add-account.js", "source/credentials.js", "source/util.js"]
     if lib_strings != lib_want or not all(f in lib_done for f in lib_icons):
         sys.exit(f"ERROR: accounts library: expected system/ to differ from the "
                  f"enyo-accounts replay in {lib_want} and the two icons, found {lib_done}")
@@ -4790,8 +4807,23 @@ def main():
     cpc = sure_replace(cpc, 'urlToGoTo : "http://www.hpwebos.com/",',
                        'urlToGoTo : "http://www.webosarchive.org/",',
                        "captiveportal urlToGoTo", count=1)
+    # password Show/Hide in the portal's login form (Enyo patch 0018, ENYO_REVEAL_FILES)
+    cpc = sure_replace(cpc,
+                       'name : "passwordInput",\n                        kind : "PasswordInput",\n',
+                       'name : "passwordInput",\n                        kind : "PasswordInput",\n'
+                       '                        revealable : true,\n',
+                       "captiveportal password revealable", count=1)
     w("usr/palm/frameworks/enyo/0.10/framework/lib/captiveportal/CaptivePortalControl.js",
       cpc, 0o644)
+    # the rest of patch 0018: PasswordInput itself, its style and strings, and the
+    # Wi-Fi join and device-passcode dialogs
+    log("tier: password Show/Hide (Enyo PasswordInput revealable)")
+    for rel in ENYO_REVEAL_FILES:
+        src = os.path.join(SYSTEM, rel)
+        data = open(src, "rb").read()
+        if rel.endswith(".js") and b"revealable" not in data:
+            sys.exit(f"ERROR: system/{rel} does not carry the Show/Hide change")
+        wcopy(rel, src, 0o644)
 
     # (b) Preware as the .ipk handler — registered AT RUNTIME, deliberately NOT
     # seeded into /usr/palm/command-resource-handlers.json.

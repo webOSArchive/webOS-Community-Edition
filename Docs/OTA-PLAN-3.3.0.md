@@ -16,12 +16,12 @@ Decided by the user on 2026-12-13:
 |---|------|-------------|-------|
 | 1 | es-lower: modern JS and CSS in the browser, polyfills, the Modern Polyfills switch, the Facebook mobile site | packages/es-lower, bake tier (b6309ff) | packaged and wired into the bake; hand checks open (§3) |
 | 2 | Bluetooth gamepad 1.3.0 (DualShock 4 v2, d-pad and stick, disconnects, reconnects) | AddToImage/PatchOrReplace/org.webosarchive.btgamepad_1.3.0_armv7.ipk | bake reads it (this commit); 1.1.0 removed |
-| 3 | Kernel audio fix: UberKernel 3.0.5-93 plus the WM8994 FLL relock | packages/uberkernel-audiotest (2e2a9ca, b06846e) | passed listening steps 1-9; on a Preware feed for testers; **not in the bake yet** |
-| 4 | OpenSSL: an honest modern ClientHello (Akamai and others stop blocking) | ../OpenSSL-legacyWebOS eded911 | **not packaged**; the libs live in several *-tls13 ipks |
-| 5 | Password Show/Hide (Enyo patch 0018 from Lunacy) | Lunacy / SDK | **not started in CE** |
-| 6 | Charger banner: "Third Party Charger Detected" | system/ PowerdService.js (fc70f8e, 29fc778) | committed, unbaked; test with a real non-HP charger |
-| 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | committed, unbaked |
-| 8 | Time-zone data refresh | tools/tzdata | the standing pre-release step |
+| 3 | Kernel audio fix: UberKernel 3.0.5-93 plus the WM8994 FLL relock | packages/uberkernel-audiotest (2e2a9ca, b06846e) | passed listening steps 1-9; baked from 600123 (prebuilt uImage, d88efd6) |
+| 4 | OpenSSL: an honest modern ClientHello (Akamai and others stop blocking) | ../OpenSSL-legacyWebOS eded911 | browser-tls13 1.1.2 + curl-tls13 1.0.1 rebuilt with eded911's libssl, same versions (OpenSSL repo 7ececf8, local; a feed release needs a bump); baked from 600124 |
+| 5 | Password Show/Hide (Enyo patch 0018 from Lunacy) | system/ (Enyo core + Wi-Fi, passcode, accounts, captive portal) | baked from 600124; renders on device C; tap test and the smartKey check open |
+| 6 | Charger banner: "Third Party Charger Detected" | system/ PowerdService.js (fc70f8e, 29fc778) | baked from 600123; test with a real non-HP charger |
+| 7 | Calendar: Pop-up Alerts switch, two reminder fixes | 94e99bf | baked from 600123 (ipk rebuilt at 3.2.0) |
+| 8 | Time-zone data refresh | tools/tzdata | skipped for 3.3.0 (user, 2026-12-13) |
 
 Out: apple.com and homedepot.com rendering, old.reddit.com login (shreddit wall),
 reCAPTCHA (Facebook stops there for a flagged account). See

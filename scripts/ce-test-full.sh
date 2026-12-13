@@ -237,6 +237,14 @@ r=$( (luna-send -n 1 palm://com.palm.smartKey/search '{"query":"teh"}' </dev/nul
 echo "$r" | grep -q '"str": "the", "sp": true, "auto-accept": true' && P "7   SmartKey corrects teh -> the" || F "7   SmartKey search teh: ${r:-no answer}"
 # 3.3.0: the kernel carries the grainy-audio fix (WM8994 FLL relock, packages/uberkernel-audiotest)
 grep -q "wm8994fll" /proc/version && P "7   kernel has the grainy-audio fix" || F "7   kernel lacks the audio fix: $(cut -c1-90 /proc/version)"
+# 3.3.0: OpenSSL with the modern ClientHello (OpenSSL-legacyWebOS eded911) in both stacks
+for d in ssl11 curl11; do
+  m=$(md5sum /usr/lib/$d/libssl.so.1.1 2>/dev/null | cut -c1-32)
+  [ "$m" = "0e209e17c4369236f000eb4d5a4847bb" ] && P "7   $d libssl is eded911 (modern hello)" || F "7   $d libssl md5 ${m:-none}, not eded911"
+done
+# 3.3.0: password Show/Hide (Enyo patch 0018)
+grep -q "revealable" /usr/palm/frameworks/enyo/0.10/framework/build/enyo-build.js \
+  && P "7   Enyo PasswordInput has Show/Hide" || F "7   Enyo PasswordInput lacks Show/Hide"
 
 # Device Info account label (600070): "HP webOS Account" -> "webOS Account" across
 # every locale's view overrides. Counts the phrase in the VIEW files only -- the

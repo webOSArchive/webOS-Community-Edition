@@ -33,7 +33,7 @@ enyo.kind({
 			{kind: "Input", name: "username", spellcheck: false, autocorrect:false, autoCapitalize: "lowercase", inputType:"email", changeOnInput: true, onchange: "keyTapped", onkeydown:"checkForEnter"}
 		]},
 		{name: "passwordTitle", kind: "RowGroup", className:"accounts-group", components: [
-			{kind: "PasswordInput", name: "password", changeOnInput: true, onchange: "keyTapped", onkeydown:"checkForEnter"}
+			{kind: "PasswordInput", revealable: true, name: "password", changeOnInput: true, onchange: "keyTapped", onkeydown:"checkForEnter"}
 		]},
 		{name: "errorBox", kind: "enyo.HFlexBox", className:"error-box", align:"center", showing:false, components: [
 			{name: "errorImage", kind: "Image", src: AccountsUtil.libPath + "images/header-warning-icon.png"},
