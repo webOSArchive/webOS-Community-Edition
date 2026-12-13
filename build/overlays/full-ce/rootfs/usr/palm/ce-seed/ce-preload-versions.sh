@@ -42,10 +42,17 @@ recorded() {
     awk -v p="$1" '$1 == "Package:" { on = ($2 == p) } on && $1 == "Version:" { print $2; exit }' "$STATUS" 2>/dev/null
 }
 # ipkg rewrites the whole status file: never write it while an install runs.
+# Only ipkg itself (app-install runs it per package) and the installer utility
+# write it. app-install as a whole is NOT busy: after its last install it spends
+# a minute or more sending notifications, and waiting for that left Photos and
+# Calendar under their staged numbers for ~85 s after first use (600127:
+# Preware offered "Photos & Videos" 3.2.0 as an update). The package count
+# check below covers the gaps between one package's ipkg run and the next.
 busy() {
-    pidof ipkg ipkg-cl > /dev/null 2>&1 && return 0
-    ps 2>/dev/null | grep -q '[a]pp-install\|[A]pplicationInstallerUtility' && return 0
-    return 1
+    pidof ipkg ipkg-cl ApplicationInstallerUtility > /dev/null 2>&1
+}
+app_install_running() {
+    ps 2>/dev/null | grep -q '[a]pp-install'
 }
 
 # preware-seed.sh appends to the same file at first boot. Rewriting it while
@@ -97,11 +104,15 @@ if [ "$1" != finish ] && [ -f /usr/share/ce-ota/ce-ota-finish.sh ] \
 fi
 
 if [ "$1" = wait ]; then
+    # Every 3 s, and until app-install is done as well: a later package's
+    # ipkg run can rewrite the file from a copy read before our edit, so keep
+    # passing (a pass with nothing to do writes nothing) until no install is
+    # left that could undo it.
     _i=0
-    while [ $_i -lt 30 ]; do
+    while [ $_i -lt 200 ]; do
         one_pass
-        [ $PENDING -eq 0 ] && break
-        sleep 20
+        [ $PENDING -eq 0 ] && ! app_install_running && break
+        sleep 3
         _i=$((_i+1))
     done
     [ $PENDING -eq 0 ] || log "$PENDING staged preload(s) still not installed or busy after 10 minutes"

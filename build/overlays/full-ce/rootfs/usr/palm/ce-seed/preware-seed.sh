@@ -222,8 +222,7 @@ until mkdir $L 2>/dev/null; do
 done
 [ -n "$L" ] && trap 'rmdir $L 2>/dev/null' EXIT
 _w=0
-while pidof ipkg ipkg-cl > /dev/null 2>&1 \
-      || ps 2>/dev/null | grep -q '[a]pp-install\|[A]pplicationInstallerUtility'; do
+while pidof ipkg ipkg-cl ApplicationInstallerUtility > /dev/null 2>&1; do
    _w=$((_w+1)); [ $_w -ge 120 ] && { echo "an install still running after 120s -- going ahead"; break; }
    sleep 1
 done
