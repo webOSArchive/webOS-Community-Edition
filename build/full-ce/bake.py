@@ -259,7 +259,7 @@ IPK = {
     "preware":     ati_ipk(PREINSTALL, "org.webosinternals.preware"),
     "govnah":      ati_ipk(NEWAPPS, "org.webosinternals.govnah"),
     "usb":         ati_ipk(NEWAPPS, "com.webosarchive.usbsettings"),
-    "bt":          ati_ipk(NEWAPPS, "org.webosarchive.btgamepad"),
+    "bt":          ati_ipk(POR, "org.webosarchive.btgamepad"),
     # the CE video player (apps/com.palm.app.videos, packaged by
     # scripts/videos-app.sh release); Photos and the stock mimetype handler
     # hand off to it -- see Docs/VIDEO-PLAYER-REWRITE.md

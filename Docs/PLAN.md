@@ -71,6 +71,7 @@ and [build/full-ce/README.md](../build/full-ce/README.md).
 | **[LUNACY-VCARD-IMPORT.md](LUNACY-VCARD-IMPORT.md)** | Notes for Lunacy on porting CE's Import vCards, and the commit to take it from. |
 | **[LUNACY-WINDOWS-ZONE-NAMES.md](LUNACY-WINDOWS-ZONE-NAMES.md)** | From Lunacy: Windows zone names (e.g. "Eastern Standard Time") in the calendar framework, and the fix CE applied. |
 | **[OTA-HANDOFF.md](OTA-HANDOFF.md)** | Where the 3.1.0 → 3.2.0 OTA stands: the client, the server, the runs, and what to do next. Start here for OTA work. |
+| **[OTA-PLAN-3.3.0.md](OTA-PLAN-3.3.0.md)** | 3.3.0: the scope the user decided (es-lower, gamepad 1.3.0, the audio kernel, OpenSSL, password Show/Hide), how each item is packaged, and the order of work. |
 | **[OTA-PLAN.md](OTA-PLAN.md)** | The OTA plan and its full record: payloads as rootfs diffs, every run on a device, and `ce-ota-finish`. |
 | **[PLAN.md](PLAN.md)** | This page: current status and the index of every doc. |
 | **[SCOPE-3.1-CE.md](SCOPE-3.1-CE.md)** | The historical 3.1.0 design: repack feasibility, tiered feature set, branding, decisions. A banner lists what has changed since. |
