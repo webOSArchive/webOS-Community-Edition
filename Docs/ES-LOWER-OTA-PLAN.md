@@ -133,6 +133,22 @@ only by `inset`, which WebKit 534 lacks. csslower now expands `inset`,
 Still untested: logging in and using the site. That needs an account, so it's the
 user's test.
 
+2026-12-13: the user logged in; the two-step verification page came up blank. Every
+m.facebook.com page starts with an inline loader that tests
+`el.dataset instanceof window.DOMStringMap`. WebKit 534 has no DOMStringMap, so V8
+threw ("Expecting a function in instanceof check") and the loader died. dom.js now
+defines `DOMStringMap` as a function, and the dataset polyfill returns instances of
+it. The error is gone from the login page; the verification page itself needs the
+user's account to re-test. The user later added that they're fine spoofing KaiOS
+in general (it descends from Firefox OS, which webOS was close to), even as a
+browser setting.
+
+**old.reddit.com login: not feasible for now.** Logged out, every old.reddit.com
+page is a login wall served by the new "shreddit" app: ES module scripts, custom
+elements, shadow DOM and reCAPTCHA. WebKit 534 never runs `type="module"`, and the
+user agent makes no difference (TouchPad, KaiOS, Firefox 52 and IE 9 all get it).
+The classic `/api/login` endpoint now redirects to the same wall.
+
 ## Before the 3.3.0 bake
 
 1. **Regression pass on the device** (nothing is proven until these are looked at):

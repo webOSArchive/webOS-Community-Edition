@@ -132,9 +132,16 @@
   if (!w.Window && w.constructor) w.Window = w.constructor;
 
   // dataset
+  // DOMStringMap must be a function: pages test `el.dataset instanceof DOMStringMap`
+  // (Facebook's loader does), and V8 throws when instanceof's right side is not one.
+  if (typeof w.DOMStringMap !== 'function') {
+    var nativeDs = d.createElement('i').dataset, DSM = function DOMStringMap() { throw new TypeError('Illegal constructor'); };
+    if (nativeDs && Object.getPrototypeOf(nativeDs) !== Object.prototype) DSM.prototype = Object.getPrototypeOf(nativeDs);
+    try { Object.defineProperty(w, 'DOMStringMap', { configurable: true, writable: true, value: DSM }); } catch (e) { w.DOMStringMap = DSM; }
+  }
   if (EP && !('dataset' in d.createElement('i'))) {
     Object.defineProperty(EP, 'dataset', { configurable: true, get: function () {
-      var el = this, ds = {}, a = el.attributes;
+      var el = this, ds = Object.create(w.DOMStringMap.prototype), a = el.attributes;
       var camel = function (n) { return n.slice(5).replace(/-([a-z])/g, function (m, c) { return c.toUpperCase(); }); };
       for (var i = 0; i < a.length; i++) if (/^data-/.test(a[i].name)) (function (attr) {
         Object.defineProperty(ds, camel(attr), { enumerable: true, configurable: true,
