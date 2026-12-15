@@ -263,4 +263,6 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   reinstalled. No-downgrade test: App Catalog 6.5.0 RC installed first; after the OTA it
   stayed 6.5.0 (ipkg and appinfo) with 6.4.0 staged: app-install never installs a staged
   version lower than the recorded one, and ce-ota-finish ignores renamed staged ipks.
+  `ce-test-full.sh 600208` on the updated device: **185 PASS / 0 FAIL**
+  (`scripts/results-600208-ota.txt`; the 3 video self-test checks skipped, no clip).
 - **Still to do:** fresh flash of 600208 on a 4G and `ce-test-full.sh`; release notes and KNOWN-ISSUES for 3.3.0.
