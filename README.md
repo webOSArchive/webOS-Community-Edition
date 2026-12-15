@@ -1,4 +1,4 @@
-# webOS Community Edition 3.2.0
+# webOS Community Edition
 
 This follow-up release is available as the first OTA (Over the Air) Update for the [HP TouchPad](https://shop.webosarchive.org/) in more than a decade. Download <a href="https://appcatalog.webosarchive.org/app/OTAReady">OTA Ready</a> on your 3.1.0 TouchPad to start the process. (Not running 3.1.0? [See below](#webos-community-edition-310) for details.)
 
@@ -6,7 +6,7 @@ You can also download 3.2.0 as a Doctor for a full system flash. See Releases fo
 
 <a href="Meta/webOS-Moon-Bright.png"><img src="Meta/webOS-Moon-Bright.png" width="256">
 
-## Features
+## 3.2.0 Features
 
 webOS CE 3.2.0 adds more features and bugs fixes that were not available in the final commercial release, or from previous community contributions...
 
@@ -39,7 +39,7 @@ webOS CE 3.2.0 adds more features and bugs fixes that were not available in the 
 - Messaging: a buddy with no linked person no longer shows another thread's unread  count, and a first message from someone who isn't a buddy now gets a conversation.
 - Photos can save rotate and crop edits after a fresh flash or a Full Erase.
 
-# webOS Community Edition 3.1.0
+## 3.1.0 Features
 
 This release represents 15 years of cumulative effort to preserve, restore, improve and maintain Palm and HP's mobile webOS. 
 
@@ -54,17 +54,7 @@ and built all new apps. This release has two goals:
 - Replace the dead components of the OS with repaired or re-invented equivalents
 - Provide a new, more modern platform for new and ongoing development
 
-## Supported Devices
-
-This document, and the main release are for *only* **Topaz WiFi**. The Topaz 4G does have a release, but read about [support for the 4G Touchpad](ATT-VARIANT.md) here. These are the most common Touchpad devices, without a cellular radio, at 9.7" screen size.
-
-Do not attempt to install on the 4G-equipped Touchpad, or the smaller Touchpad Go prototypes.
-
 ---
-
-## Features
-
-webOS CE 3.1.0 includes features not available in the final commercial release...
 
 ### Launcher Improvements
 
@@ -183,7 +173,13 @@ More details can be found on the [LunaCE Wiki](https://webos-ports.org/wiki/Abou
 
 ---
 
-## Installation
+## Update Installation (OTA)
+
+If your device is running webOS 3.1.0 or higher, updates are available Over the Air (OTA). Install the [OTA Ready](https://appcatalog.webosarchive.org/app/OTAReady) app from the [App Catalog](https://appcatalog.webosarchive.org/).
+
+If you're on webOS 3.0.x, you'll need to perform a Clean Installation.
+
+## Clean Installation (Flash)
 
 OS images are restored to webOS devices using a "Doctor" -- a Java based tool that writes the system image to storage, and flashed 
 the appropriate hardware controllers.
@@ -248,13 +244,12 @@ Building the image is out-of-scope for this document and will be covered elsewhe
 - Follow the on-screen prompts
     - on a Mac, you may be prompted to re-install the Drivers. You can skip this step (it will error on modern Macs anyway)
 
-### Complete OOBE
+### Complete FirstUse
 
-- The firstrun will walk you through the Out of Box Experience on-device: join a WiFi network, and create or sign-in to a webOS Community account (or Skip Account Creation)
+- The FirstUse app will walk you through the Out of Box Experience on-device: join a WiFi network, and create or sign-in to a webOS Community account (or Skip Account Creation)
 - Luna will restart
-- Give it about 90 seconds to finish first-boot housekeeping (Preware's feeds and
-  the IM runtime are seeded then). No reboot is needed — if Preware looks empty
-  or the IM transport is missing right after setup, give it a minute.
+- Give it about 90 seconds to finish first-boot housekeeping (Preware's feeds and the IM runtime are seeded then).
+- No reboot is needed — if Preware looks empty or the IM transport is missing right after setup, give it a minute.
 
 ---
 
