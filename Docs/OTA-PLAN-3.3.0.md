@@ -257,7 +257,10 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   `ce-ota-600122-600208.ipk` (27.4 MB, sha256 3f57ee15…), converges over 22013 members,
   net −42.0 MB on / (peak growth 0; the client needs largest file 13.4 MB + 8 MB free).
   The 4G that had 31 MB free should end near 73 MB (~87%). Manifest signed in
-  ../webos-update-exploration, offered to nobody. **Neither flashed nor run on a device.**
-- **Still to do:** fresh flash of 600208 on a 4G and `ce-test-full.sh`; run 600122 → 600208
-  on a 4G (the user's only one, 6863778a, is a daily driver: their call); releases.json
-  entry; release notes and KNOWN-ISSUES for 3.3.0.
+  ../webos-update-exploration (3a770a8).
+  **Ran through production on 6863778a, 2026-12-15:** finished and verified 05:39; 600208,
+  kernel 07cf43b3 (audio fix), AT&T packages kept, / 94% → 87% (71.8 MB free), Calendar
+  reinstalled. No-downgrade test: App Catalog 6.5.0 RC installed first; after the OTA it
+  stayed 6.5.0 (ipkg and appinfo) with 6.4.0 staged: app-install never installs a staged
+  version lower than the recorded one, and ce-ota-finish ignores renamed staged ipks.
+- **Still to do:** fresh flash of 600208 on a 4G and `ce-test-full.sh`; release notes and KNOWN-ISSUES for 3.3.0.
