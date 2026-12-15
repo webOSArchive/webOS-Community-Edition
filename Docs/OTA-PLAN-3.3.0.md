@@ -265,4 +265,8 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   version lower than the recorded one, and ce-ota-finish ignores renamed staged ipks.
   `ce-test-full.sh 600208` on the updated device: **185 PASS / 0 FAIL**
   (`scripts/results-600208-ota.txt`; the 3 video self-test checks skipped, no clip).
-- **Still to do:** fresh flash of 600208 on a 4G and `ce-test-full.sh`; release notes and KNOWN-ISSUES for 3.3.0.
+- **Fresh flash of 600208 on the 4G (2026-12-15):** first use done, seed 14 of 14,
+  App Catalog 6.4.0, / 87% (73.6 MB free); `ce-test-full.sh` **185 PASS / 0 FAIL**
+  (`scripts/results-600208.txt`; the 3 video self-test checks skipped, no clip).
+  AT&T 3.3.0 is proven both ways.
+- **Still to do:** release notes and KNOWN-ISSUES for 3.3.0.
