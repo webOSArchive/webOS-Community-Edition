@@ -256,7 +256,7 @@ Building the image is out-of-scope for this document and will be covered elsewhe
 ## Problems and Support
 
 - [Report an issue](https://github.com/webOSArchive/webOS-Community-Edition/issues) in this GitHub repo
-- Community chat can provide help, visit [docs.webosarchive.org/community](https://docs.webosarchive.org/community/) to find links to join the conversation
+- A walk-through of device restoration can be found at [docs.webosarchive.org/community](https://docs.webosarchive.org/)
 
 ## For Developers
 
