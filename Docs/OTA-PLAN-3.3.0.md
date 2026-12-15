@@ -269,4 +269,16 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   App Catalog 6.4.0, / 87% (73.6 MB free); `ce-test-full.sh` **185 PASS / 0 FAIL**
   (`scripts/results-600208.txt`; the 3 video self-test checks skipped, no clip).
   AT&T 3.3.0 is proven both ways.
+- **Direct 3.1.0 → 3.3.0 (600070 → 600207), tried 2026-12-15 on device D: does NOT work
+  as shipped.** The payload converges and the update finished and verified (/ 82%, kernel
+  07cf43b3, Calendar reinstalled, App Catalog 6.4.0), but `ce-test-full.sh 600207` gave
+  178/9 (`scripts/results-600070-600207-ota.txt`): Email, Music and Photos keep their 3.1.0
+  code. Cause: `step_apps` matches each staged ipk's md5 against **every**
+  `finish/from-*.list`, not just the device's origin. 3.3.0 stages Clock, Email, Music and
+  Photos byte-identical to 3.2.0's, so their md5s are in `from-600121.list`, and a 3.1.0
+  device reads as "already had this file" and is skipped. Only Calendar (changed again in
+  3.3.0) was reinstalled. Routes from 121 and 122 are unaffected (their own list is the
+  one that matches). Fixing it needs a new bake (the script is part of the image); until
+  then 3.1.0 devices take two hops (070 → 121 → 207). Manifest 600070-600207 is signed and
+  pushed (exploration ba60fdd), offered to D only.
 - **Still to do:** release notes and KNOWN-ISSUES for 3.3.0.
