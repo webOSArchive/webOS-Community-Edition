@@ -279,6 +279,6 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   device reads as "already had this file" and is skipped. Only Calendar (changed again in
   3.3.0) was reinstalled. Routes from 121 and 122 are unaffected (their own list is the
   one that matches). Fixing it needs a new bake (the script is part of the image); until
-  then 3.1.0 devices take two hops (070 → 121 → 207). Manifest 600070-600207 is signed and
-  pushed (exploration ba60fdd), offered to D only.
+  then 3.1.0 devices take two hops (070 → 121 → 207). Manifest 600070-600207 was signed
+  (exploration ba60fdd) and then removed (8921216); D is reflashed.
 - **Still to do:** release notes and KNOWN-ISSUES for 3.3.0.
