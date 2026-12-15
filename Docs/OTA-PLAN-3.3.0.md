@@ -281,4 +281,11 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
   one that matches). Fixing it needs a new bake (the script is part of the image); until
   then 3.1.0 devices take two hops (070 → 121 → 207). Manifest 600070-600207 was signed
   (exploration ba60fdd) and then removed (8921216); D is reflashed.
+- **Two hops 600070 → 600121 → 600207 on device D (2026-12-15), the GA path for 3.1.0
+  devices:** both through production with OTA Ready 3.0.1 (the second started by the
+  daemon's own `ack` + `install` commands over novacom, the user away). Hop 1 reinstalled
+  Photos, Clock, Email, Calendar and Music, / 89%; suite 174/8, all 8 the 3.3.0 checks a
+  3.2.0 device lacks. Hop 2 reinstalled Calendar, kernel 07cf43b3, / 82% (105 MB free);
+  `ce-test-full.sh 600207` **185 PASS / 0 FAIL**
+  (`scripts/results-600070-600121-600207-ota.txt`; video self-test skipped, no clip).
 - **Still to do:** release notes and KNOWN-ISSUES for 3.3.0.
