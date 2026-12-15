@@ -251,5 +251,13 @@ about 13 MB (the next levers: Messaging emoji images, AT&T-only removals).
 - **Open, not blocking:** `ce-ota-finish`'s seed step logs "kept the device's own" for a
   file `ce-cryptofs-seed` is writing at the same moment (both unpack the same 3.3.0
   dictionaries; the result is correct). Wording/lock follow-up only.
-- **Still to do:** AT&T 3.3.0 (bake + 600122 payload; free-space target) only after Wi-Fi
-  GA; release notes and KNOWN-ISSUES for 3.3.0.
+- **AT&T 3.3.0 (2026-12-15, after the user's Wi-Fi soak):** bake **600208**
+  (`CE_VARIANT=att` of the 600207 tree; `webosdoctorp330hstnhatt-ce-600208.jar`, sha256
+  e4bd692a…; the Doctor skips the modem as in 600122). OTA **600122 → 600208**:
+  `ce-ota-600122-600208.ipk` (27.4 MB, sha256 3f57ee15…), converges over 22013 members,
+  net −42.0 MB on / (peak growth 0; the client needs largest file 13.4 MB + 8 MB free).
+  The 4G that had 31 MB free should end near 73 MB (~87%). Manifest signed in
+  ../webos-update-exploration, offered to nobody. **Neither flashed nor run on a device.**
+- **Still to do:** fresh flash of 600208 on a 4G and `ce-test-full.sh`; run 600122 → 600208
+  on a 4G (the user's only one, 6863778a, is a daily driver: their call); releases.json
+  entry; release notes and KNOWN-ISSUES for 3.3.0.
