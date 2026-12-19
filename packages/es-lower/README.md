@@ -183,13 +183,16 @@ runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a 
 
 | Pass | What | Why |
 |---|---|---|
-| `var()` | resolved from the sheet's global custom properties (`:root`, `html`, `body`, and "theme" classes defining 50+ of them, as vanilla-extract emits), plus those earlier sheets from the same origin defined (the shim keeps them per origin and passes them in) | WebKit 534 has no custom properties; sites like The Verge use thousands |
+| `var()` | resolved from the sheet's global custom properties (`:root`, `html`, `body`, and "theme" selectors: class-only or attribute-only, defining 50+ of them or listed with `:root`, not dark/high-contrast/colourblind variants), plus those earlier sheets from the same origin defined (the shim keeps them per origin, saved in `cache/vars-<origin hash>.css` so a second visit has them whatever the load order, and passes them in) | WebKit 534 has no custom properties; sites like The Verge use thousands. GitHub's themes are `[data-color-mode=light][data-light-theme=light]` |
+| theme islands | the plain dark theme's values travel as `--esldark-<name>`; a rule whose `var()`s come out differently in it gets a copy for `ISLAND X, X ISLAND` | Primer switches theme per element: GitHub's logged-out header is a dark island in a light page and showed dark text on dark |
+| media queries | `rem`/`em` → px (×16) | 534 evaluates neither; GitHub's `(width>=63.25rem)` never matched, so mobile-only header parts showed |
 | Lightning CSS, target Safari 5 | nesting, media-query ranges, colour syntax, `-webkit-` prefixes including the 2009 `-webkit-box` flexbox | |
 | logical properties | `margin-inline-start` → `margin-left` etc., left-to-right | Lightning CSS's own fallback emits 19 `:lang()` selectors per rule |
 | math | `calc()`/`min()`/`max()`/`clamp()` and `vw`/`vh` folded to px at 1024×768, 1rem = 16px; `width:min(P%,X)` → `width:P%;max-width:X` | none of these exist in WebKit 534 |
 | `aspect-ratio` | `height:0;padding-bottom:N%` (or a px height when the width is px); never on img/video/iframe | image cards collapse to zero height without it |
 | `:is()`/`:where()` | expanded to selector lists; `:not(a,b)` → `:not(a):not(b)` | Lightning CSS's nesting output is full of `:is()` |
 | flex-wrap | `-webkit-box` taken back out of wrapping containers; every rule asking for wrap also gets `-webkit-box-lines:multiple` as a marker, which `dom.js` turns into floats at run time | the 2009 model can't wrap: a wrapping row became one endless line. Utility CSS (Primer, Bootstrap, Tailwind) puts `display:flex` and `flex-wrap:wrap` in separate rules, so only the cascade knows which elements wrap (GitHub's Pinned tiles and header: page 2168 px wide → 1024) |
+| small fixes | `overflow:clip` → `hidden`; hiding `clip-path` (sr-only `inset(50%)`, `rect(0 0 0 0)`) also gets `clip:rect(0,0,0,0)`; `:focus-visible` → `:focus`, `:not(:focus-visible)` and `:not(:focus-within)` dropped; a `::before{content:attr(…);display:block;height:0;visibility:hidden}` width-reserving trick makes its host inline-block; `display:contents` gets a marker for dom.js | apple.com was 4067 px wide from one `overflow:clip`; GitHub showed "Fork 3 (3)" and double-width tab labels |
 | dedupe | identical adjacent rules dropped | Lightning CSS writes `:-webkit-any()` and `:is()` twins that expand to the same thing |
 
 `tools/sites.sh <nduid> cssoff …` A/Bs stylesheets alone. Custom properties travel
@@ -203,7 +206,11 @@ and the source is remembered as failed.
 - **Proxy.** Vue 3, Alpine 3, MobX 6 and other Proxy-based reactivity can't run.
   ES5 has no way to trap property access on arbitrary keys.
 - **No SVG, MathML or WebGL in this WebKit build.** `SVGElement` etc. are stubbed so
-  `instanceof` tests don't throw; drawing still won't happen.
+  `instanceof` tests don't throw. Inline `<svg>` icons are redrawn on a canvas by
+  dom.js; SVG images (`<img src=x.svg>`, CSS backgrounds, masks) still don't draw.
+- **Custom properties set in a `style` attribute** (GitHub's `--pane-width-size`)
+  can't be resolved ahead of time, so rules using them lose the declaration (the
+  repo page's About sidebar falls below the README instead of beside it).
 - **CSS Grid** has no WebKit 534 equivalent; grid layouts fall back to block flow.
 - **Regex features** (`u`/`y`/`s` flags, lookbehind, named groups) are only partly
   lowered by SWC.

@@ -283,6 +283,34 @@ needs the same measuring pass.
   staggered, but identical with the pre-flex-wrap polyfill (not caused by this; still the
   measuring-pass item). No crash reports. Left installed on d3a223af for the user.
 
+**Status, 2026-12-19 (late): GitHub repo pages and apple.com.** The user's "not
+systemic" was right; each fix below is general, found on these two sites:
+- **Fix B, in the shim** (BrowserServer is non-PIE, fixed addresses; prologues are
+  checked): `msgLoadStarted` 0x1f640, `msgMetaViewportSet` 0x201a4 and
+  `msgContentsSizeChanged` 0x1fb68 are hooked. When the page declared an initial scale
+  or a width, the contents width reported to the adapter is clamped to the layout
+  width, so a page that overflows a little opens at its own scale instead of zoomed
+  out. apple.com opens at 1.0. The bake doesn't check these offsets yet (it checks
+  libWebKitLuna only): add a BrowserServer md5/prologue check before 3.4.0.
+- csslower: `overflow:clip` (apple.com 4067 → 1024 px), attribute-selector themes
+  (GitHub's colours and borders), theme islands (the dark header), rem/em media
+  queries, sr-only `clip-path`, `:focus-visible`, the width-reserving `::before`
+  trick, `display:contents` marker. Variables persist per origin across visits.
+- dom.js: inline SVG on canvas (every GitHub icon), absolutely positioned flex
+  children (Apple heroes), negative margins in flex items (GitHub nav row),
+  `display:contents` (Apple's menu), `matchMedia`, `AbortController`; the layout
+  passes read everything before writing (interleaving cost a relayout per element and
+  blocked page JS for a minute).
+- Results on d3a223af: GitHub org and repo pages render like desktop GitHub (header,
+  tabs, buttons, file list, icons, README). The repo's About sidebar sits below the
+  README (inline-style custom property, see README hard limits) and commit cells stay
+  skeletons (module JS). apple.com: nav bar, heroes and text right; promo tiles stack
+  (CSS grid). HN and Wikipedia unchanged. NPR's missing article images are the same
+  with the committed csslower and no polyfill: not from this work, not yet looked at.
+- Debug aids in the shim (debug file only): a page can log by inserting
+  `<style>/*eslog:TEXT*/</style>`; viewport decisions are logged once per width.
+  A long log line is cut at the first newline.
+
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were

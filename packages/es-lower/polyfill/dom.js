@@ -4,6 +4,87 @@
   if (!d) return;
   var EP = w.Element && w.Element.prototype;
 
+  // matchMedia (absent from this WebKit build; apple.com's header, footer and most
+  // responsive scripts call it first thing). Evaluated with window.styleMedia when it
+  // exists, else with a probe rule. Listeners fire on resize when the answer changes.
+  if (!w.matchMedia) (function () {
+    var probe, sheet, el, n = 0;
+    var test = function (q) {
+      if (w.styleMedia && w.styleMedia.matchMedium) return !!w.styleMedia.matchMedium(q || 'all');
+      var root = d.documentElement;
+      if (!root) return false;
+      if (!probe) {
+        probe = d.createElement('style'); (d.head || root).appendChild(probe);
+        el = d.createElement('div'); el.id = '__eslmm';
+        el.style.cssText = 'position:absolute;top:-100px;width:0;height:0;overflow:hidden';
+        root.appendChild(el);
+      }
+      probe.textContent = '@media ' + (q || 'all') + '{#__eslmm{width:' + (++n % 9 + 1) + 'px}}';
+      return el.offsetWidth > 0;
+    };
+    var lists = [];
+    w.matchMedia = function (q) {
+      q = String(q);
+      var fns = [], mql = { media: q, onchange: null, _m: test(q) };
+      Object.defineProperty(mql, 'matches', { get: function () { return mql._m = test(q); }, enumerable: true });
+      mql.addListener = function (f) { if (f && fns.indexOf(f) < 0) fns.push(f); };
+      mql.removeListener = function (f) { var i = fns.indexOf(f); if (i >= 0) fns.splice(i, 1); };
+      mql.addEventListener = function (t, f) { if (t === 'change') mql.addListener(f && f.handleEvent ? function (e) { f.handleEvent(e); } : f); };
+      mql.removeEventListener = function (t, f) { if (t === 'change') mql.removeListener(f); };
+      mql.dispatchEvent = function () { return true; };
+      mql._fire = function () {
+        var m = test(q);
+        if (m === mql._m) return;
+        mql._m = m;
+        var ev = { matches: m, media: q, type: 'change', target: mql, currentTarget: mql };
+        if (typeof mql.onchange === 'function') mql.onchange(ev);
+        var c = fns.slice(); for (var i = 0; i < c.length; i++) c[i].call(mql, ev);
+      };
+      lists.push(mql);
+      return mql;
+    };
+    w.addEventListener('resize', function () { for (var i = 0; i < lists.length; i++) lists[i]._fire(); }, false);
+  })();
+
+  // AbortController / AbortSignal (fetch from whatwg-fetch honours signal.aborted and
+  // the abort event)
+  if (!w.AbortController) (function () {
+    function AbortSignal() { this.aborted = false; this.reason = undefined; this.onabort = null; this._l = []; }
+    AbortSignal.prototype.addEventListener = function (t, f) { if (t === 'abort' && f) this._l.push(f); };
+    AbortSignal.prototype.removeEventListener = function (t, f) { var i = this._l.indexOf(f); if (i >= 0) this._l.splice(i, 1); };
+    AbortSignal.prototype.dispatchEvent = function (e) {
+      if (typeof this.onabort === 'function') this.onabort(e);
+      var l = this._l.slice();
+      for (var i = 0; i < l.length; i++) { if (l[i].handleEvent) l[i].handleEvent(e); else l[i].call(this, e); }
+      return true;
+    };
+    AbortSignal.prototype.throwIfAborted = function () { if (this.aborted) throw this.reason; };
+    var abortErr = function () { var e = new Error('signal is aborted without reason'); e.name = 'AbortError'; return e; };
+    var fire = function (s, why) {
+      if (s.aborted) return;
+      s.aborted = true; s.reason = why === undefined ? abortErr() : why;
+      s.dispatchEvent({ type: 'abort', target: s, currentTarget: s });
+    };
+    AbortSignal.abort = function (why) { var s = new AbortSignal(); fire(s, why); return s; };
+    AbortSignal.timeout = function (ms) {
+      var s = new AbortSignal();
+      setTimeout(function () { var e = new Error('signal timed out'); e.name = 'TimeoutError'; fire(s, e); }, ms);
+      return s;
+    };
+    AbortSignal.any = function (list) {
+      var s = new AbortSignal();
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].aborted) { fire(s, list[i].reason); break; }
+        (function (o) { o.addEventListener('abort', function () { fire(s, o.reason); }); })(list[i]);
+      }
+      return s;
+    };
+    function AbortController() { this.signal = new AbortSignal(); }
+    AbortController.prototype.abort = function (why) { fire(this.signal, why); };
+    w.AbortController = AbortController;
+    w.AbortSignal = AbortSignal;
+  })();
+
   // Event / CustomEvent constructors
   function mkEvent(kind) {
     return function (type, init) {
@@ -354,6 +435,221 @@
       return h.slice(0, 4).join('') + '-' + h.slice(4, 6).join('') + '-' + h.slice(6, 8).join('') + '-' + h.slice(8, 10).join('') + '-' + h.slice(10).join('');
     };
 
+  // Inline SVG. This WebKit's HTML parser leaves <svg> in the HTML namespace, and the
+  // build draws no SVG at all (not inline, not as an image), so every icon on GitHub
+  // and most current sites was missing. If a test SVG doesn't render, each visible
+  // <svg> is drawn onto a <canvas> put in its place (the <svg> stays, hidden, for
+  // scripts): paths (all commands, arcs too), circle, ellipse, rect, line, polyline,
+  // polygon and <g>, with fill/stroke/opacity, currentColor and the viewBox.
+  (function () {
+    var canvasOk = !!(d.createElement('canvas').getContext);
+    if (!canvasOk) return;
+    var native = null;
+    var check = function () {
+      if (native !== null || !d.body) return native;
+      var t = d.createElement('div');
+      t.style.cssText = 'position:absolute;left:-100px;top:0;width:20px;height:20px';
+      t.innerHTML = '<svg width="10" height="10"><rect width="10" height="10"/></svg>';
+      d.body.appendChild(t);
+      var sv = t.firstChild;
+      native = !!(sv && sv.namespaceURI === 'http://www.w3.org/2000/svg' && sv.getBoundingClientRect().width === 10);
+      d.body.removeChild(t);
+      return native;
+    };
+    var num = function (v, dflt) { var n = parseFloat(v); return isNaN(n) ? dflt : n; };
+    var attr = function (el, n) { var v = el.getAttribute(n); if (v != null) return v; var st = el.style && el.style.getPropertyValue && el.style.getPropertyValue(n); return st || null; };
+    var arcTo = function (c, x1, y1, rx, ry, phi, large, sweep, x2, y2) {
+      if (!rx || !ry) { c.lineTo(x2, y2); return; }
+      rx = Math.abs(rx); ry = Math.abs(ry);
+      var cp = Math.cos(phi), sp = Math.sin(phi);
+      var dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+      var xp = cp * dx + sp * dy, yp = -sp * dx + cp * dy;
+      var lam = xp * xp / (rx * rx) + yp * yp / (ry * ry);
+      if (lam > 1) { var sq = Math.sqrt(lam); rx *= sq; ry *= sq; }
+      var num2 = rx * rx * ry * ry - rx * rx * yp * yp - ry * ry * xp * xp;
+      var den = rx * rx * yp * yp + ry * ry * xp * xp;
+      var k = Math.sqrt(Math.max(0, num2 / den)) * (large === sweep ? -1 : 1);
+      var cxp = k * rx * yp / ry, cyp = -k * ry * xp / rx;
+      var cx = cp * cxp - sp * cyp + (x1 + x2) / 2, cy = sp * cxp + cp * cyp + (y1 + y2) / 2;
+      var ang = function (ux, uy, vx, vy) { var a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; };
+      var t1 = ang(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
+      var dt = ang((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
+      if (!sweep && dt > 0) dt -= 2 * Math.PI; else if (sweep && dt < 0) dt += 2 * Math.PI;
+      ell(c, cx, cy, rx, ry, phi, t1, dt);
+    };
+    // an elliptical arc as cubic Beziers of at most 90 degrees each (this WebKit's
+    // canvas arc() draws some anticlockwise arcs the long way round)
+    var ell = function (c, cx, cy, rx, ry, phi, t1, dt) {
+      var n = Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9) || 1, h = dt / n, k = 4 / 3 * Math.tan(h / 4);
+      var cp = Math.cos(phi), sp = Math.sin(phi);
+      var pt = function (ex, ey) { return [cx + rx * ex * cp - ry * ey * sp, cy + rx * ex * sp + ry * ey * cp]; };
+      for (var i = 0; i < n; i++) {
+        var a = t1 + i * h, b = a + h, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+        var p1 = pt(ca - k * sa, sa + k * ca), p2 = pt(cb + k * sb, sb - k * cb), p3 = pt(cb, sb);
+        c.bezierCurveTo(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+      }
+    };
+    var path = function (c, dstr) {
+      var tok = String(dstr).match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g) || [];
+      var i = 0, cmd = '', x = 0, y = 0, sx = 0, sy = 0, cx2 = 0, cy2 = 0, qx = 0, qy = 0, prev = '';
+      var n = function () { return parseFloat(tok[i++]); };
+      var flag = function () {   // arc flags may be written without separators: "a1 1 0 011 1"
+        var t = tok[i];
+        if (t.length > 1 && (t.charAt(0) === '0' || t.charAt(0) === '1') && t.charAt(1) !== '.') { tok[i] = t.slice(1); return +t.charAt(0); }
+        i++; return +t;
+      };
+      while (i < tok.length) {
+        if (/[a-zA-Z]/.test(tok[i])) cmd = tok[i++];
+        else if (!cmd) { i++; continue; }
+        var rel = cmd === cmd.toLowerCase() && cmd !== 'z' ? 1 : 0, C = cmd.toUpperCase();
+        var ox = rel ? x : 0, oy = rel ? y : 0;
+        if (C === 'M') { x = ox + n(); y = oy + n(); c.moveTo(x, y); sx = x; sy = y; cmd = rel ? 'l' : 'L'; }
+        else if (C === 'L') { x = ox + n(); y = oy + n(); c.lineTo(x, y); }
+        else if (C === 'H') { x = ox + n(); c.lineTo(x, y); }
+        else if (C === 'V') { y = oy + n(); c.lineTo(x, y); }
+        else if (C === 'C') { var a1 = ox + n(), b1 = oy + n(); cx2 = ox + n(); cy2 = oy + n(); x = ox + n(); y = oy + n(); c.bezierCurveTo(a1, b1, cx2, cy2, x, y); }
+        else if (C === 'S') { var r1 = /[CS]/.test(prev) ? 2 * x - cx2 : x, r2 = /[CS]/.test(prev) ? 2 * y - cy2 : y; cx2 = ox + n(); cy2 = oy + n(); x = ox + n(); y = oy + n(); c.bezierCurveTo(r1, r2, cx2, cy2, x, y); }
+        else if (C === 'Q') { qx = ox + n(); qy = oy + n(); x = ox + n(); y = oy + n(); c.quadraticCurveTo(qx, qy, x, y); }
+        else if (C === 'T') { qx = /[QT]/.test(prev) ? 2 * x - qx : x; qy = /[QT]/.test(prev) ? 2 * y - qy : y; x = ox + n(); y = oy + n(); c.quadraticCurveTo(qx, qy, x, y); }
+        else if (C === 'A') { var rx = n(), ry = n(), ph = n() * Math.PI / 180, lg = flag(), sw = flag(), ex = ox + n(), ey = oy + n(); arcTo(c, x, y, rx, ry, ph, lg, sw, ex, ey); x = ex; y = ey; }
+        else if (C === 'Z') { c.closePath(); x = sx; y = sy; }
+        else { i++; }
+        prev = C;
+        if (isNaN(x) || isNaN(y)) return;
+      }
+    };
+    var paint = function (c, el, inh, color) {
+      var tag = (el.tagName || '').toLowerCase();
+      if (!tag || tag === 'title' || tag === 'desc' || tag === 'defs' || tag === 'clippath' || tag === 'mask') return;
+      if (el.getAttribute('display') === 'none' || el.getAttribute('visibility') === 'hidden') return;
+      // CSS fill/stroke (read in the measure phase) beat attributes, as in SVG
+      var cf = el.__eslPaint;
+      var st = {
+        fill: (cf && cf[0]) || attr(el, 'fill') || inh.fill, stroke: (cf && cf[1]) || attr(el, 'stroke') || inh.stroke,
+        sw: num(attr(el, 'stroke-width'), inh.sw), op: inh.op * num(attr(el, 'opacity'), 1),
+        fo: num(attr(el, 'fill-opacity'), inh.fo), so: num(attr(el, 'stroke-opacity'), inh.so),
+        lc: attr(el, 'stroke-linecap') || inh.lc, lj: attr(el, 'stroke-linejoin') || inh.lj
+      };
+      var tf = el.getAttribute('transform'), saved = false;
+      if (tf) {
+        c.save(); saved = true;
+        var m, re = /(translate|scale|rotate|matrix)\s*\(([^)]*)\)/g;
+        while ((m = re.exec(tf))) {
+          var v = m[2].split(/[\s,]+/).filter(function (q) { return q !== ''; }).map(parseFloat);
+          if (m[1] === 'translate') c.translate(v[0] || 0, v[1] || 0);
+          else if (m[1] === 'scale') c.scale(v[0], v.length > 1 ? v[1] : v[0]);
+          else if (m[1] === 'rotate') { if (v.length > 2) c.translate(v[1], v[2]); c.rotate(v[0] * Math.PI / 180); if (v.length > 2) c.translate(-v[1], -v[2]); }
+          else if (m[1] === 'matrix' && v.length === 6) c.transform(v[0], v[1], v[2], v[3], v[4], v[5]);
+        }
+      }
+      if (tag === 'g' || tag === 'svg' || tag === 'a') {
+        for (var k = el.firstChild; k; k = k.nextSibling) if (k.nodeType === 1) paint(c, k, st, color);
+      } else {
+        c.beginPath();
+        var g = function (n) { return num(el.getAttribute(n), 0); };
+        if (tag === 'path') path(c, el.getAttribute('d') || '');
+        else if (tag === 'circle') { c.moveTo(g('cx') + g('r'), g('cy')); ell(c, g('cx'), g('cy'), g('r'), g('r'), 0, 0, 2 * Math.PI); c.closePath(); }
+        else if (tag === 'ellipse') { c.moveTo(g('cx') + g('rx'), g('cy')); ell(c, g('cx'), g('cy'), g('rx'), g('ry'), 0, 0, 2 * Math.PI); c.closePath(); }
+        else if (tag === 'rect') {
+          var rx = g('rx') || g('ry'), ry = g('ry') || rx, X = g('x'), Y = g('y'), W = g('width'), H = g('height');
+          if (rx) { c.moveTo(X + rx, Y); c.lineTo(X + W - rx, Y); c.quadraticCurveTo(X + W, Y, X + W, Y + ry); c.lineTo(X + W, Y + H - ry); c.quadraticCurveTo(X + W, Y + H, X + W - rx, Y + H); c.lineTo(X + rx, Y + H); c.quadraticCurveTo(X, Y + H, X, Y + H - ry); c.lineTo(X, Y + ry); c.quadraticCurveTo(X, Y, X + rx, Y); c.closePath(); }
+          else c.rect(X, Y, W, H);
+        }
+        else if (tag === 'line') { c.moveTo(g('x1'), g('y1')); c.lineTo(g('x2'), g('y2')); }
+        else if (tag === 'polyline' || tag === 'polygon') {
+          var pts = (el.getAttribute('points') || '').split(/[\s,]+/).filter(function (q) { return q !== ''; }).map(parseFloat);
+          for (var p = 0; p + 1 < pts.length; p += 2) { if (p) c.lineTo(pts[p], pts[p + 1]); else c.moveTo(pts[p], pts[p + 1]); }
+          if (tag === 'polygon') c.closePath();
+        }
+        else { for (var u = el.firstChild; u; u = u.nextSibling) if (u.nodeType === 1) paint(c, u, inh, color); if (saved) c.restore(); return; }
+        var col = function (v) { return v === 'currentColor' ? color : v; };
+        if (st.fill !== 'none' && tag !== 'line' && tag !== 'polyline') { c.globalAlpha = st.op * st.fo; c.fillStyle = col(st.fill); c.fill(); }
+        if (st.stroke && st.stroke !== 'none') {
+          c.globalAlpha = st.op * st.so; c.strokeStyle = col(st.stroke); c.lineWidth = st.sw;
+          c.lineCap = st.lc || 'butt'; c.lineJoin = st.lj || 'miter'; c.stroke();
+        }
+        // the HTML parser doesn't self-close <path/>: later shapes nest inside it
+        for (var q = el.firstChild; q; q = q.nextSibling) if (q.nodeType === 1) paint(c, q, inh, color);
+      }
+      if (saved) c.restore();
+    };
+    // two phases, like the layout passes below: every read first (one layout), then
+    // every write; a read after each inserted canvas relaid GitHub out per icon
+    var SVG_COPY = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'float', 'position', 'top', 'left', 'right', 'bottom', '-webkit-box-ordinal-group'];
+    var measure = function (sv) {
+      if (!sv.offsetParent && sv.parentNode !== d.body) return null;   // in a hidden subtree
+      var cs = w.getComputedStyle(sv, null);
+      if (!cs || cs.getPropertyValue('display') === 'none') return null;
+      var vb = (sv.getAttribute('viewBox') || '').split(/[\s,]+/).map(parseFloat);
+      var W = num(sv.getAttribute('width'), 0), H = num(sv.getAttribute('height'), 0);
+      var cw = parseFloat(cs.getPropertyValue('width')), ch = parseFloat(cs.getPropertyValue('height'));
+      if (cw > 0) W = cw; if (ch > 0) H = ch;
+      if (vb.length === 4 && !isNaN(vb[2])) { if (!W && H) W = H * vb[2] / vb[3]; if (!H && W) H = W * vb[3] / vb[2]; if (!W) { W = vb[2]; H = vb[3]; } }
+      if (!W || !H) return null;
+      var va = cs.getPropertyValue('vertical-align');
+      // rules that select the svg by tag (`.btn svg{margin-right:4px}`) miss the canvas:
+      // carry over what they set
+      // computed fill/stroke of every shape: pages colour icons from CSS
+      // (`.icon{fill:#fff}`, `fill:currentColor`). Black is also the default, so only
+      // other values count as set by CSS.
+      var shapes = sv.getElementsByTagName('*');
+      for (var si = 0; si < shapes.length && si < 400; si++) {
+        var sh = shapes[si], sc = w.getComputedStyle(sh, null);
+        if (!sc) continue;
+        var f = sc.getPropertyValue('fill'), k = sc.getPropertyValue('stroke');
+        var norm = function (v) {
+          if (!v || /^url/.test(v)) return '';
+          if (/^currentcolor$/i.test(v)) return 'currentColor';
+          if (v === '#000000' || v === 'black' || v === 'rgb(0, 0, 0)') return '';
+          return v;
+        };
+        sh.__eslPaint = [norm(f), k === 'none' ? '' : norm(k)];
+      }
+      var box = {};
+      for (var q = 0; q < SVG_COPY.length; q++) { var v = cs.getPropertyValue(SVG_COPY[q]); if (v && v !== '0px' && v !== 'none' && v !== 'auto' && v !== 'static') box[SVG_COPY[q]] = v; }
+      return { sv: sv, vb: vb, W: W, H: H, color: cs.getPropertyValue('color'), va: va === 'baseline' ? 'middle' : va, box: box };
+    };
+    var draw = function (m) {
+      var sv = m.sv, W = m.W, H = m.H, vb = m.vb;
+      var cv = sv.__eslCanvas;
+      if (!cv) {
+        cv = d.createElement('canvas');
+        cv.className = (sv.getAttribute('class') || '') + ' __eslsvg';
+        var vs = sv.getAttribute('style'); if (vs) cv.setAttribute('style', vs);
+        cv.style.display = 'inline-block';
+        if (!cv.style.verticalAlign) cv.style.verticalAlign = m.va;
+        for (var bp in m.box) if (!cv.style.getPropertyValue(bp)) cv.style.setProperty(bp, m.box[bp], '');
+        var lab = sv.getAttribute('aria-label'); if (lab) cv.setAttribute('aria-label', lab);
+        sv.__eslCanvas = cv;
+      }
+      cv.width = Math.round(W); cv.height = Math.round(H);
+      cv.style.width = Math.round(W) + 'px'; cv.style.height = Math.round(H) + 'px';
+      var c = cv.getContext('2d');
+      if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+        var s = Math.min(W / vb[2], H / vb[3]);
+        c.translate((W - vb[2] * s) / 2, (H - vb[3] * s) / 2); c.scale(s, s); c.translate(-vb[0], -vb[1]);
+      }
+      var fill0 = sv.getAttribute('fill') || 'black';
+      paint(c, sv, { fill: fill0, stroke: sv.getAttribute('stroke') || 'none', sw: 1, op: 1, fo: 1, so: 1, lc: '', lj: '' }, m.color);
+      if (cv.parentNode !== sv.parentNode) sv.parentNode.insertBefore(cv, sv);
+      sv.style.display = 'none';
+      sv.__eslSvgDone = 1;
+    };
+    var run = function () {
+      if (check() !== false) return;
+      var t0 = Date.now();
+      var list = d.getElementsByTagName('svg'), todo = [];
+      for (var i = 0; i < list.length; i++) if (!list[i].__eslSvgDone && list[i].parentNode && (!list[i].parentNode.tagName || list[i].parentNode.tagName.toLowerCase() !== 'svg')) todo.push(list[i]);
+      var ms = [];
+      for (var j = 0; j < todo.length; j++) { try { var m = measure(todo[j]); if (m) ms.push(m); } catch (e) { todo[j].__eslSvgDone = 1; } }
+      for (var k = 0; k < ms.length; k++) { try { draw(ms[k]); } catch (e2) { ms[k].sv.__eslSvgDone = 1; } }
+      var lm = w.__eslLayoutMs; if (lm) { lm.svg = (lm.svg || 0) + Date.now() - t0; lm.svgs = (lm.svgs || 0) + ms.length; }
+    };
+    w.__eslSvgRun = run;
+    d.addEventListener('DOMContentLoaded', run, false);
+    w.addEventListener('load', run, false);
+  })();
+
   // flex-wrap. The 2009 -webkit-box can't wrap, so a wrapping row of tiles becomes
   // one endless line and the browser zooms the whole page out to fit it. csslower
   // marks every rule that asks for wrapping with -webkit-box-lines:multiple, which
@@ -384,50 +680,144 @@
     var scan = function () {
       timer = 0;
       if (!d.body) return;
-      var all = d.body.getElementsByTagName('*'), hits = [];
+      var t0 = Date.now(), all = d.body.getElementsByTagName('*'), hits = [], boxes = [], cts = [];
       for (var i = 0; i < all.length; i++) {
         var el = all[i];
         if (re.test(el.className || '')) continue;
         var cs = w.getComputedStyle(el, null);
-        if (!cs || cs.getPropertyValue('-webkit-box-lines') !== 'multiple') continue;
+        if (!cs) continue;
         var disp = cs.getPropertyValue('display');
+        if (el.__eslCt || (cs.getPropertyValue('-webkit-marquee-style') === 'alternate' && disp !== 'none')) cts.push([el, cs]);
         if (disp !== '-webkit-box' && disp !== '-webkit-inline-box') continue;
+        boxes.push(el);
+        if (cs.getPropertyValue('-webkit-box-lines') !== 'multiple') continue;
         if (cs.getPropertyValue('-webkit-box-orient') === 'vertical') continue;   // a column doesn't widen the page
         hits.push([el, disp === '-webkit-inline-box']);
+      }
+      // display:contents (csslower marks it): in a horizontal box, the element's
+      // children should be that box's items; an inline horizontal box that grows
+      // lays them out in a row the same way. Elsewhere a block is the nearest match.
+      var ctw = [];
+      for (var c = 0; c < cts.length; c++) {
+        var ce = cts[c][0], on = cts[c][1].getPropertyValue('-webkit-marquee-style') === 'alternate', want = 0;
+        if (on && ce.parentNode && ce.parentNode.nodeType === 1) {
+          var pc = w.getComputedStyle(ce.parentNode, null), pd = pc && pc.getPropertyValue('display');
+          if ((pd === '-webkit-box' || pd === '-webkit-inline-box') && pc.getPropertyValue('-webkit-box-orient') !== 'vertical') want = pc.getPropertyValue('-webkit-box-align') || 'stretch';
+        }
+        if (want !== (ce.__eslCt || 0)) ctw.push([ce, want]);
+      }
+      for (c = 0; c < ctw.length; c++) {
+        var cx = ctw[c][0], st = cx.style;
+        if (ctw[c][1]) { st.display = '-webkit-box'; st.webkitBoxFlex = '1'; st.webkitBoxAlign = ctw[c][1]; cx.__eslCt = ctw[c][1]; }
+        else { st.display = ''; st.webkitBoxFlex = ''; st.webkitBoxAlign = ''; cx.__eslCt = 0; }
       }
       if (hits.length) {
         style();
         for (var j = 0; j < hits.length; j++)
           hits[j][0].className += ' ' + CLS + (hits[j][1] ? ' __eslwi' : '');
       }
+      if (w.__eslSvgRun) w.__eslSvgRun();
+      var t1 = Date.now();
       shrink();
-      var marked = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [];
-      for (var r = 0; r < marked.length; r++) rows(marked[r]);
+      var t2 = Date.now(), marked = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [], ml = [];
+      for (var r = 0; r < marked.length; r++) ml.push(marked[r]);
+      rowsAll(ml);
+      var t3 = Date.now(), pb = [];
+      for (var b = 0; b < boxes.length; b++) if (boxes[b].className.indexOf(CLS) < 0) pb.push(boxes[b]);
+      placeAll(pb);
+      var t4 = Date.now(), lt = w.__eslLayoutMs || (w.__eslLayoutMs = { runs: 0, scan: 0, shrink: 0, rows: 0, place: 0 });
+      lt.runs++; lt.scan += t1 - t0; lt.shrink += t2 - t1; lt.rows += t3 - t2; lt.place += t4 - t3;
+    };
+    // Absolutely positioned children of a flex container. With left/right (or
+    // top/bottom) both auto, a modern flex container puts such a child where
+    // justify-content and align-items say, as if it were the only item: Apple's hero
+    // images (width:100%, justify-content:center) sit at x 0. The 2009 box puts it
+    // after the in-flow items instead (x 599 there), and the tile's overflow clip cuts
+    // it off. Set left/top to the flex position, in the child's containing block.
+    var owned = [];
+    // reads first, writes after: a write between two reads makes the next read lay
+    // out the whole page again, and GitHub has thousands of flex boxes
+    var placeAll = function (boxes) {
+      var writes = [];
+      var at = function (how, room) { return how === 'center' ? room / 2 : how === 'end' ? room : 0; };
+      for (var b = 0; b < boxes.length; b++) {
+        var box = boxes[b], abs = [];
+        for (var k = box.firstChild; k; k = k.nextSibling) {
+          if (k.nodeType !== 1) continue;
+          var kc = w.getComputedStyle(k, null);
+          if (kc && kc.getPropertyValue('position') === 'absolute' && kc.getPropertyValue('display') !== 'none') abs.push([k, kc]);
+          // A flex item is its own formatting context, so a child's negative margin
+          // stays inside it (GitHub's nav: margin-block:-20px + padding-block:20px
+          // gives a 28px item); here it collapsed through and the item was 68px tall.
+          // A vertical -webkit-box keeps child margins in, as a flex item does.
+          else if (kc && !k.__eslUnc && /^(block|list-item)$/.test(kc.getPropertyValue('display'))) {
+            var f = k.firstElementChild || null, l = k.lastElementChild || null;
+            if (f && !px(kc, 'padding-top') && !px(kc, 'border-top-width')) {
+              var fc = w.getComputedStyle(f, null), lc = f === l ? fc : (l && w.getComputedStyle(l, null));
+              if ((fc && px(fc, 'margin-top') < 0) || (lc && !px(kc, 'padding-bottom') && !px(kc, 'border-bottom-width') && px(lc, 'margin-bottom') < 0)) writes.push([k, 'u']);
+            }
+          }
+        }
+        if (!abs.length) continue;
+        var bc = w.getComputedStyle(box, null);
+        if (!bc) continue;
+        var vert = bc.getPropertyValue('-webkit-box-orient') === 'vertical',
+            pack = bc.getPropertyValue('-webkit-box-pack'), align = bc.getPropertyValue('-webkit-box-align'),
+            br = box.getBoundingClientRect(),
+            cx = br.left + px(bc, 'border-left-width') + px(bc, 'padding-left'),
+            cy = br.top + px(bc, 'border-top-width') + px(bc, 'padding-top'),
+            cw = box.clientWidth - px(bc, 'padding-left') - px(bc, 'padding-right'),
+            ch = box.clientHeight - px(bc, 'padding-top') - px(bc, 'padding-bottom');
+        for (var a = 0; a < abs.length; a++) {
+          var c = abs[a][0], cc = abs[a][1], mine = c.__eslAbs || {};
+          var cb = c.offsetParent || d.body, cr = cb.getBoundingClientRect();
+          var ox = cr.left + (cb.clientLeft || 0), oy = cr.top + (cb.clientTop || 0);
+          if (mine.x || (cc.getPropertyValue('left') === 'auto' && cc.getPropertyValue('right') === 'auto'))
+            writes.push([c, 'x', Math.round(cx + at(vert ? align : pack, cw - c.offsetWidth) - px(cc, 'margin-left') - ox) + 'px']);
+          if (mine.y || (cc.getPropertyValue('top') === 'auto' && cc.getPropertyValue('bottom') === 'auto'))
+            writes.push([c, 'y', Math.round(cy + at(vert ? pack : align, ch - c.offsetHeight) - px(cc, 'margin-top') - oy) + 'px']);
+        }
+      }
+      for (var i = 0; i < writes.length; i++) {
+        if (writes[i][1] === 'u') { var u = writes[i][0]; u.__eslUnc = 1; u.style.display = '-webkit-box'; u.style.webkitBoxOrient = 'vertical'; continue; }
+        var el = writes[i][0], ax = writes[i][1], v = writes[i][2], m = el.__eslAbs || (el.__eslAbs = {});
+        var prop = ax === 'x' ? 'left' : 'top';
+        if (el.style[prop] !== v) el.style[prop] = v;
+        if (!m[ax]) { m[ax] = 1; owned.push(el); }
+      }
     };
     // Floats alone snag: a short tile catches under a taller one on the line above,
     // leaving ragged columns. Break the lines the way flex-wrap does instead: fill a
     // line with the children's margin boxes, and the first child of each next line
     // gets clear:left, so a line starts below the tallest tile of the one before.
     var px = function (cs, n) { return parseFloat(cs.getPropertyValue(n)) || 0; };
-    var rows = function (box) {
-      var kids = [], k;
-      for (k = box.firstChild; k; k = k.nextSibling)
-        if (k.nodeType === 1) {
-          if (/(^|\s)__eslwc(\s|$)/.test(k.className || '')) k.className = k.className.replace(/(^|\s)__eslwc(?=\s|$)/g, '');
-          kids.push(k);
-        }
-      var bc = w.getComputedStyle(box, null);
-      if (!bc) return;
-      var avail = box.clientWidth - px(bc, 'padding-left') - px(bc, 'padding-right'), x = 0;
-      for (var i = 0; i < kids.length; i++) {
-        var kc = w.getComputedStyle(kids[i], null);
-        if (!kc || kc.getPropertyValue('display') === 'none') continue;
-        var pos = kc.getPropertyValue('position');
-        if (pos === 'absolute' || pos === 'fixed') continue;
-        var wd = kids[i].getBoundingClientRect().width + px(kc, 'margin-left') + px(kc, 'margin-right');
-        if (x > 0 && x + wd > avail + 0.5) { kids[i].className += ' __eslwc'; x = 0; }
-        x += wd;
+    var rowsAll = function (boxes) {
+      var kidsOf = [], b, k, i;
+      for (b = 0; b < boxes.length; b++) {
+        var kids = [];
+        for (k = boxes[b].firstChild; k; k = k.nextSibling)
+          if (k.nodeType === 1) {
+            if (/(^|\s)__eslwc(\s|$)/.test(k.className || '')) k.className = k.className.replace(/(^|\s)__eslwc(?=\s|$)/g, '');
+            kids.push(k);
+          }
+        kidsOf.push(kids);
       }
+      var breaks = [];
+      for (b = 0; b < boxes.length; b++) {
+        var bc = w.getComputedStyle(boxes[b], null);
+        if (!bc) continue;
+        var avail = boxes[b].clientWidth - px(bc, 'padding-left') - px(bc, 'padding-right'), x = 0;
+        for (i = 0; i < kidsOf[b].length; i++) {
+          var kid = kidsOf[b][i], kc = w.getComputedStyle(kid, null);
+          if (!kc || kc.getPropertyValue('display') === 'none') continue;
+          var pos = kc.getPropertyValue('position');
+          if (pos === 'absolute' || pos === 'fixed') continue;
+          var wd = kid.getBoundingClientRect().width + px(kc, 'margin-left') + px(kc, 'margin-right');
+          if (x > 0 && x + wd > avail + 0.5) { breaks.push(kid); x = 0; }
+          x += wd;
+        }
+      }
+      for (i = 0; i < breaks.length; i++) breaks[i].className += ' __eslwc';
     };
     // flex-shrink. A modern flex item shrinks by default (flex-shrink:1); the 2009
     // box only shrinks children that are flexible (-webkit-box-flex > 0), so a row
@@ -469,6 +859,13 @@
     };
     var later = function (ms) { if (!timer) timer = setTimeout(scan, ms); };
     var reset = function () {
+      for (var o = 0; o < owned.length; o++) {
+        var a = owned[o].__eslAbs;
+        if (a && a.x) owned[o].style.left = '';
+        if (a && a.y) owned[o].style.top = '';
+        owned[o].__eslAbs = null;
+      }
+      owned = [];
       var list = [];
       if (d.getElementsByClassName) {
         var m = d.getElementsByClassName(CLS), m2 = d.getElementsByClassName('__esls'),

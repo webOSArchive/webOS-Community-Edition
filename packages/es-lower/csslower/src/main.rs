@@ -160,12 +160,40 @@ fn print_unknown(rules: &[CssRule]) {
     }
 }
 
+/// A theme: many custom properties under one class (`.theme-light`) or under
+/// attribute selectors on the root (GitHub: `[data-color-mode=light][data-light-theme=light]`).
+/// The page's actual attributes aren't known here, so the default look is taken:
+/// themes whose selector names a dark, high-contrast, colour-blind or dimmed variant
+/// are left out, and of the rest the first wins.
+fn is_theme_selector(sel: &str) -> bool {
+    let attr_only = |p: &str| {
+        let p = p.trim();
+        let p = p.strip_prefix(":root").or_else(|| p.strip_prefix("html")).unwrap_or(p);
+        if !p.starts_with('[') || !p.ends_with(']') { return false; }
+        let mut depth = 0i32;
+        for c in p.chars() {
+            match c { '[' => depth += 1, ']' => depth -= 1, ' ' | '>' | '+' | '~' if depth == 0 => return false, _ => {} }
+        }
+        depth == 0
+    };
+    let class_only = |p: &str| { let p = p.trim(); p.starts_with('.') && p[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') };
+    let root = |p: &str| matches!(p.trim(), ":root" | "html");
+    // Primer Brand: `:root,[data-color-mode=light],[data-color-mode=auto]`
+    sel.split(',').all(|p| class_only(p) || attr_only(p) || root(p)) && !sel.split(',').all(root)
+}
+
+fn theme_variant(sel: &str) -> bool {
+    let l = sel.to_ascii_lowercase();
+    ["dark", "contrast", "colorblind", "tritanopia", "protanopia", "deuteranopia", "dimmed"].iter().any(|w| l.contains(w))
+}
+
 fn is_global_selector(sel: &str, ncustom: usize) -> bool {
     sel.split(',').all(|s| matches!(s.trim(), ":root" | "html" | "body" | "*" | ":host"))
-        || (ncustom >= THEME_MIN_PROPS
-            && sel.starts_with('.')
-            && sel[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        || ((ncustom >= THEME_MIN_PROPS || has_root_part(sel)) && is_theme_selector(sel) && !theme_variant(sel))
 }
+
+/// `:root,[data-color-mode=light]`: the default theme, however few names it has
+fn has_root_part(sel: &str) -> bool { sel.split(',').any(|p| matches!(p.trim(), ":root" | "html")) }
 
 fn collect_globals<'i>(ss: &StyleSheet<'i>, vars: &mut Vars<'i>) {
     collect_rules(&ss.rules.0, vars)
@@ -185,7 +213,7 @@ fn collect_rules<'i>(rules: &[CssRule<'i>], vars: &mut Vars<'i>) {
                 if let Property::Custom(c) = p {
                     let name = c.name.as_ref().to_string();
                     // first theme wins for a name; :root/html/body override themes
-                    if ncustom >= THEME_MIN_PROPS && vars.contains_key(&name) { continue; }
+                    if ncustom >= THEME_MIN_PROPS && !has_root_part(&sel) && vars.contains_key(&name) { continue; }
                     vars.insert(name, c.value.clone());
                 }
             }
@@ -308,6 +336,108 @@ fn uses_var(p: &Property) -> bool {
 
 fn prop_css(p: &Property, important: bool) -> String {
     p.to_css_string(important, PrinterOptions::default()).unwrap_or_default()
+}
+
+/// Theme islands. Primer (GitHub) switches theme on any element: the logged-out
+/// header is `<header data-color-mode=dark data-dark-theme=dark>` inside a light page,
+/// and its variables take the dark theme's values there. var() is resolved once,
+/// to the default theme, so the island kept its dark background with dark text.
+/// The plain dark theme (one theme rule whose selector says dark, like
+/// `[data-color-mode=dark][data-dark-theme=dark]`) is the island: every rule whose
+/// var()s come out differently there gets a copy after it, with just those
+/// declarations, for elements inside the island and for the island element itself.
+/// Its variables travel between sheets as `--esldark-<name>`, its selector as
+/// `--esldarksel`.
+const ISLAND_PREFIX: &str = "--esldark-";
+const ISLAND_SEL: &str = "--esldarksel";
+const ISLAND_MIN_PROPS: usize = 20;
+
+fn plain_dark(sel: &str) -> bool {
+    let l = sel.to_ascii_lowercase();
+    l.contains("dark") && !["contrast", "colorblind", "tritanopia", "protanopia", "deuteranopia", "dimmed"].iter().any(|w| l.contains(w))
+}
+
+/// (selector, variables) of this sheet's dark island theme, if it has one
+fn collect_island<'i>(rules: &[CssRule<'i>]) -> Option<(String, Vars<'i>)> {
+    let mut found: Option<(String, Vars<'i>)> = None;
+    for rule in rules {
+        if let CssRule::Style(sr) = rule {
+            let decls: Vec<&Property> = sr.declarations.declarations.iter()
+                .chain(sr.declarations.important_declarations.iter()).collect();
+            let ncustom = decls.iter().filter(|p| dashed(p)).count();
+            if ncustom < ISLAND_MIN_PROPS { continue; }
+            let sel = match sr.selectors.to_css_string(PrinterOptions::default()) { Ok(s) => s, Err(_) => continue };
+            if !is_theme_selector(&sel) || !plain_dark(&sel) { continue; }
+            let first = split_top(&sel).first().map(|s| s.trim().to_string()).unwrap_or_default();
+            if first.is_empty() { continue; }
+            let f = found.get_or_insert_with(|| (first, HashMap::new()));
+            for p in decls {
+                if let Property::Custom(c) = p { if dashed(p) { f.1.insert(c.name.as_ref().to_string(), c.value.clone()); } }
+            }
+        }
+    }
+    found
+}
+
+/// S with the island's attributes on its own last compound (before a pseudo-element)
+fn on_self(sel: &str, isl: &str) -> String {
+    for pe in ["::", ":before", ":after", ":first-line", ":first-letter", ":placeholder", ":-webkit-"] {
+        if let Some(i) = sel.rfind(pe) {
+            let tail = &sel[i..];
+            if !tail.contains(' ') && !tail.contains('>') { return format!("{}{}{}", &sel[..i], isl, tail); }
+        }
+    }
+    format!("{}{}", sel, isl)
+}
+
+fn island_copies<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, isl: &Vars<'i>, sel: &str) -> usize {
+    let mut copies = 0;
+    let mut out = Vec::with_capacity(rules.len());
+    for mut r in rules.drain(..) {
+        let mut extra: Vec<CssRule<'i>> = Vec::new();
+        match &mut r {
+            CssRule::Style(sr) => {
+                let d = &sr.declarations;
+                if d.declarations.iter().chain(d.important_declarations.iter()).any(uses_var) {
+                    let gscope = Scope { top: None, base };
+                    let iscope = Scope { top: Some(isl), base };
+                    let mut text = String::new();
+                    for (list, imp) in [(&d.declarations, false), (&d.important_declarations, true)] {
+                        for p in list.iter().filter(|p| uses_var(p)) {
+                            if let Some(m) = resolve_one(p, iscope) {
+                                let mt = prop_css(&m, imp);
+                                if resolve_one(p, gscope).map(|g| prop_css(&g, imp)) != Some(mt.clone()) {
+                                    if !text.is_empty() { text.push(';'); }
+                                    text.push_str(&mt);
+                                }
+                            }
+                        }
+                    }
+                    if !text.is_empty() {
+                        if let Ok(own) = sr.selectors.to_css_string(PrinterOptions::default()) {
+                            let mut sels = Vec::new();
+                            for part in split_top(&own) {
+                                let p = part.trim();
+                                sels.push(format!("{} {}", sel, p));
+                                sels.push(on_self(p, sel));
+                            }
+                            let css: &'static str = Box::leak(format!("{}{{{}}}", sels.join(","), text).into_boxed_str());
+                            if let Ok(ss) = StyleSheet::parse(css, popts()) {
+                                for nr in ss.rules.0 { extra.push(nr); copies += 1; }
+                            }
+                        }
+                    }
+                }
+            }
+            CssRule::Media(m) => { copies += island_copies(&mut m.rules.0, base, isl, sel); }
+            CssRule::Supports(m) => { copies += island_copies(&mut m.rules.0, base, isl, sel); }
+            _ => {}
+        }
+        out.push(r);
+        out.extend(extra);
+    }
+    *rules = out;
+    copies
 }
 
 /// Custom properties redefined inside top-level @media blocks (Apple: a gallery
@@ -559,6 +689,15 @@ fn merge_complex(pre: &str, item: &str, post: &str) -> Option<String> {
 }
 
 fn expand_prelude(prelude: &str) -> String {
+    // focus pseudo-classes WebKit 534 doesn't know, and which made it drop the whole
+    // rule (GitHub's visually-hidden text showed): :not(:focus-within) and
+    // :not(:focus-visible) are true nearly always, so they go; :focus-visible is :focus
+    let prelude = &if prelude.contains(":focus-") {
+        let mut p = prelude.replace(":not(:focus-within)", "").replace(":not(:focus-visible)", "")
+            .replace(":focus-visible", ":focus");
+        if p.trim().is_empty() || p.trim_end().ends_with(',') { p = prelude.to_string(); }
+        p
+    } else { prelude.to_string() };
     let prelude = &if prelude.contains(":not(") { rewrite_not(prelude) } else { prelude.to_string() };
     if !IS_NAMES.iter().any(|n| prelude.contains(n)) { return prelude.to_string(); }
     let mut all = Vec::new();
@@ -815,6 +954,26 @@ fn fix_aspect(sel: &str, decls: &mut Vec<String>) {
     }
 }
 
+/// The "reserve the bold width" trick (Primer's tabs, many menus):
+/// `X::before{content:attr(data-content);display:block;height:0;visibility:hidden;font-weight:bold}`
+/// stacks an invisible bold copy under the label so the label doesn't move when it
+/// turns bold. In WebKit 534 an inline host lays the block pseudo out beside the text
+/// instead, doubling every label's width. The host gets display:inline-block, which
+/// stacks them again.
+fn reserve_host(sel: &str, body: &str) -> Option<String> {
+    let has = |d: &str| split_decls(body).iter().any(|x| x.trim() == d);
+    if !(has("display:block") && has("height:0") && has("visibility:hidden") && body.contains("content:attr(")) { return None; }
+    let mut hosts = Vec::new();
+    for part in split_top(sel) {
+        let p = part.trim();
+        let h = p.strip_suffix("::before").or_else(|| p.strip_suffix(":before"))
+            .or_else(|| p.strip_suffix("::after")).or_else(|| p.strip_suffix(":after"))?;
+        if h.is_empty() || h.ends_with(' ') || h.ends_with('>') { return None; }
+        hosts.push(h.to_string());
+    }
+    Some(format!("{}{{display:inline-block}}", hosts.join(",")))
+}
+
 /// In a declaration block: wrapping flex containers lose the 2009 -webkit-box model.
 fn fix_block(sel: &str, body: &str) -> String {
     let body = &if needs_math(body) {
@@ -831,6 +990,52 @@ fn fix_block(sel: &str, body: &str) -> String {
         let mut v = Vec::new();
         for d in split_decls(body) { physical(d, &mut v); }
         v.join(";")
+    } else { body.to_string() };
+    // overflow: clip (and overflow-x/-y) is newer than WebKit 534, which drops the
+    // declaration and leaves the box overflowing: a clipped hero image then widened
+    // apple.com to 4067 px. hidden clips the same (it also makes a scroll container,
+    // which only matters to script scrolling and sticky children).
+    let body = &if body.contains("clip") {
+        split_decls(body).into_iter().map(|d| {
+            let t = d.trim();
+            match t.split_once(':') {
+                Some((n, v)) if (n == "overflow" || n == "overflow-x" || n == "overflow-y")
+                    && v.split(|c: char| c == ' ' || c == '!').any(|w| w == "clip") => {
+                    let imp = if v.ends_with("!important") { "!important" } else { "" };
+                    let vals: Vec<&str> = v.trim_end_matches("!important").split_whitespace()
+                        .map(|w| if w == "clip" { "hidden" } else { w }).collect();
+                    format!("{}:{}{}", n, vals.join(" "), imp)
+                }
+                _ => d.to_string(),
+            }
+        }).collect::<Vec<_>>().join(";")
+    } else { body.to_string() };
+    // clip-path that hides everything (visually-hidden / sr-only text: inset(50%),
+    // rect(0 0 0 0)) is unknown to WebKit 534, so the hidden text showed ("Fork 3 (3)").
+    // The old clip property does the same for the absolutely positioned boxes these are.
+    let body = &if body.contains("clip-path:") && !body.contains("clip:rect") {
+        let hides = split_decls(body).iter().any(|d| {
+            let d = d.trim().trim_end_matches("!important");
+            matches!(d, "clip-path:inset(50%)" | "clip-path:inset(100%)" | "clip-path:rect(0 0 0 0)"
+                | "clip-path:rect(0,0,0,0)" | "clip-path:rect(0px 0px 0px 0px)" | "clip-path:polygon(0 0,0 0,0 0)"
+                | "clip-path:polygon(0px 0px,0px 0px,0px 0px)")
+        });
+        if hides { format!("{};clip:rect(0,0,0,0)", body) } else { body.to_string() }
+    } else { body.to_string() };
+    // display:contents is unknown to WebKit 534 (the element stays a block: Apple's
+    // desktop menu stacked its links in a column). The rule gets a marker dom.js reads,
+    // -webkit-marquee-style:alternate (it only acts on overflow:-webkit-marquee
+    // elements); in a sheet that has any, other display rules reset it to scroll.
+    let body = &if body.contains("display:") && SHEET_HAS_CONTENTS.with(|f| f.get()) {
+        let d = split_decls(body).into_iter().map(|d| d.trim()).filter(|d| d.starts_with("display:")).last();
+        match d {
+            Some(d) => {
+                let imp = if d.ends_with("!important") { "!important" } else { "" };
+                let v = if d.trim_end_matches("!important") == "display:contents" { "alternate" } else { "scroll" };
+                format!("{};-webkit-marquee-style:{}{}", body, v, imp)
+            }
+            None => body.to_string(),
+        }
     } else { body.to_string() };
     // the wrapping declaration, if any: flex-wrap:wrap|wrap-reverse, or a flex-flow with wrap
     let wrap = split_decls(body).into_iter().map(|d| d.trim()).find(|d| {
@@ -863,7 +1068,41 @@ fn split_decls(body: &str) -> Vec<&str> {
 }
 
 /// Walk the stylesheet text: rewrite rule preludes and declaration blocks.
+/// rem and em in a media query mean the initial font size, 16px, always; WebKit 534
+/// evaluates neither there (GitHub: `(width>=63.25rem)` never matched, so its
+/// mobile-only header parts showed on the TouchPad).
+fn media_px(p: &str) -> String {
+    let b = p.as_bytes();
+    let mut out = String::with_capacity(p.len());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let starts_num = (c.is_ascii_digit() || (c == b'.' && i + 1 < b.len() && b[i + 1].is_ascii_digit()))
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_'));
+        if starts_num {
+            let mut j = i;
+            while j < b.len() && (b[j].is_ascii_digit() || b[j] == b'.') { j += 1; }
+            let unit_len = if p[j..].starts_with("rem") { 3 } else if p[j..].starts_with("em") { 2 } else { 0 };
+            let after = j + unit_len;
+            if unit_len > 0 && (after >= b.len() || !b[after].is_ascii_alphanumeric()) {
+                if let Ok(v) = p[i..j].parse::<f64>() {
+                    let px = v * 16.0;
+                    let t = if (px - px.round()).abs() < 1e-6 { format!("{}", px.round() as i64) } else { format!("{:.2}", px).trim_end_matches('0').trim_end_matches('.').to_string() };
+                    out.push_str(&t); out.push_str("px");
+                    i = after; continue;
+                }
+            }
+            out.push_str(&p[i..j]); i = j; continue;
+        }
+        out.push(c as char); i += 1;
+    }
+    out
+}
+
+thread_local! { static SHEET_HAS_CONTENTS: std::cell::Cell<bool> = std::cell::Cell::new(false); }
+
 fn text_passes(css: &str) -> String {
+    SHEET_HAS_CONTENTS.with(|f| f.set(css.contains("display:contents")));
     let b = css.as_bytes();
     let mut out = String::with_capacity(css.len() + css.len() / 8);
     let mut i = 0;
@@ -885,7 +1124,10 @@ fn text_passes(css: &str) -> String {
                     let holds_rules = p.starts_with("@media") || p.starts_with("@supports") || p.starts_with("@document")
                         || p.starts_with("@-moz-document") || p.starts_with("@keyframes") || p.starts_with("@-webkit-keyframes")
                         || p.starts_with("@layer") || p.starts_with("@container");
-                    out.push_str(prelude); out.push('{'); stack.push(holds_rules);
+                    if p.starts_with("@media") && (p.contains("rem") || p.contains("em)")) {
+                        out.push_str(&media_px(prelude));
+                    } else { out.push_str(prelude); }
+                    out.push('{'); stack.push(holds_rules);
                 } else {
                     let sel = expand_prelude(prelude);
                     // declaration block: copy to the matching '}' then fix flex
@@ -901,8 +1143,13 @@ fn text_passes(css: &str) -> String {
                         j += 1;
                     }
                     let body = &css[body_start..j.saturating_sub(1).max(body_start)];
-                    let rule = format!("{}{{{}}}", sel, fix_block(&sel, body));
-                    if rule != last_rule { out.push_str(&rule); last_rule = rule; }
+                    let fixed = fix_block(&sel, body);
+                    let rule = format!("{}{{{}}}", sel, fixed);
+                    if rule != last_rule {
+                        out.push_str(&rule);
+                        if let Some(host) = reserve_host(&sel, &fixed) { out.push_str(&host); }
+                        last_rule = rule;
+                    }
                     i = j; start = j; continue;
                 }
                 start = i + 1;
@@ -955,8 +1202,44 @@ fn run(input: &str) -> Result<String, String> {
             mine.push_str(&t);
         }
     }
+    // this sheet's dark island, exported with the globals; else one from the context
+    let own_isl = collect_island(&ss.rules.0);
+    if let Some((isel, iv)) = &own_isl {
+        let mut names: Vec<&String> = iv.keys().collect();
+        names.sort();
+        for n in names {
+            let p = Property::Custom(lightningcss::properties::custom::CustomProperty {
+                name: lightningcss::properties::custom::CustomPropertyName::from(lightningcss::values::string::CowArcStr::from(format!("{}{}", ISLAND_PREFIX, n))),
+                value: iv[n].clone(),
+            });
+            if let Ok(t) = p.to_css_string(false, PrinterOptions { minify: true, ..PrinterOptions::default() }) {
+                if !mine.is_empty() { mine.push(';'); }
+                mine.push_str(&t);
+            }
+        }
+        if !mine.is_empty() { mine.push(';'); }
+        mine.push_str(&format!("{}:\"{}\"", ISLAND_SEL, isel.replace('"', "'")));
+    }
     if !mine.is_empty() { mine = format!(":root{{{}}}", mine); }
     let _ = before;
+    // the context's island values, then this sheet's own on top
+    let ctx_isl: Option<(String, Vars)> = (|| {
+        let tl = vars.get(ISLAND_SEL)?.clone();
+        let p = Property::Custom(lightningcss::properties::custom::CustomProperty {
+            name: lightningcss::properties::custom::CustomPropertyName::from(lightningcss::values::string::CowArcStr::from(ISLAND_SEL.to_string())),
+            value: tl,
+        });
+        let t = prop_css(&p, false);
+        let sel = t.splitn(2, ':').nth(1)?.trim().trim_matches('"').trim_matches('\'').to_string();
+        let mut iv: Vars = HashMap::new();
+        for (k, v) in vars.iter() { if let Some(n) = k.strip_prefix(ISLAND_PREFIX) { iv.insert(n.to_string(), v.clone()); } }
+        if sel.is_empty() || iv.is_empty() { None } else { Some((sel, iv)) }
+    })();
+    let island: Option<(String, Vars)> = match (ctx_isl, own_isl) {
+        (Some((_, mut cv)), Some((osel, ov))) => { cv.extend(ov); Some((osel, cv)) }
+        (c, o) => o.or(c),
+    };
+    let icopies = match &island { Some((isel, iv)) => island_copies(&mut ss.rules.0, &vars, iv, isel), None => 0 };
     let mcopies = media_vars(&mut ss.rules.0, &vars);
     let mut vp = VarPass { vars: Scope { top: None, base: &vars }, resolved: 0, dropped: 0 };
     ss.visit(&mut vp).map_err(|_| "visit".to_string())?;
@@ -972,7 +1255,7 @@ fn run(input: &str) -> Result<String, String> {
     if out.is_empty() { out.push_str("/**/"); }   // empty output reads as a failure to the shim
     if !mine.is_empty() { out.push_str(VARS_MARK); out.push_str(&mine); }
     if std::env::var_os("ESL_VERBOSE").is_some() {
-        eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, src.len(), out.len());
+        eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies, {} island copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, icopies, src.len(), out.len());
     }
     Ok(out)
 }

@@ -507,6 +507,29 @@ static std::vector<std::pair<std::string, CssCtx> > css_ctx;
 static const char* CSS_SRC_MARK = "\n/*@@eslsrc@@*/\n";
 static const char* CSS_VARS_MARK = "\n/*@@eslvars@@*/\n";
 
+static int ctx_add(CssCtx& cx, const std::string& t);
+
+// The map is also kept on disk (cache/vars-<origin hash>.css), because sheets parse
+// in the order they arrive: a sheet that uses a theme's variables before the sheet
+// defining them has come in lost those declarations (GitHub's header turned dark on
+// some loads and not others). From the second visit on, every sheet sees them all.
+static std::string ctx_file(const std::string& origin) {
+    char hex[65];
+    sha256_hex((const unsigned char*)origin.data(), origin.size(), hex);
+    return std::string(cache_dir) + "/vars-" + std::string(hex, 16) + ".css";
+}
+
+static void ctx_save(const std::string& origin, const CssCtx& cx) {
+    std::string t = ":root{";
+    for (std::map<std::string, std::string>::const_iterator i = cx.vars.begin(); i != cx.vars.end(); ++i) {
+        if (t.size() > 6) t += ';';
+        t += i->second;
+    }
+    t += '}';
+    std::string f = ctx_file(origin), tmp = f + ".tmp";
+    if (write_file(tmp, t.data(), t.size())) rename(tmp.c_str(), f.c_str());
+}
+
 static CssCtx& ctx_for(const std::string& origin) {
     for (size_t i = 0; i < css_ctx.size(); i++)
         if (css_ctx[i].first == origin) {
@@ -515,6 +538,11 @@ static CssCtx& ctx_for(const std::string& origin) {
         }
     if (css_ctx.size() >= 8) css_ctx.erase(css_ctx.begin());
     css_ctx.push_back(std::make_pair(origin, CssCtx()));
+    std::string saved;
+    if (!origin.empty() && read_file(ctx_file(origin), saved)) {
+        utimes(ctx_file(origin).c_str(), 0);
+        ctx_add(css_ctx.back().second, saved);
+    }
     return css_ctx.back().second;
 }
 
@@ -535,10 +563,11 @@ static void var_refs(const std::string& s, std::vector<std::string>& out) {
     }
 }
 
-// ":root{--a:v;--b:v}" (csslower's trailer) into the map
-static void ctx_add(CssCtx& cx, const std::string& t) {
+// ":root{--a:v;--b:v}" (csslower's trailer) into the map; returns how many changed
+static int ctx_add(CssCtx& cx, const std::string& t) {
+    int changed = 0;
     size_t a = t.find('{'), b = t.rfind('}');
-    if (a == std::string::npos || b == std::string::npos || b <= a) return;
+    if (a == std::string::npos || b == std::string::npos || b <= a) return 0;
     int depth = 0; size_t st = a + 1;
     for (size_t i = a + 1; i <= b; i++) {
         char c = t[i];
@@ -547,11 +576,14 @@ static void ctx_add(CssCtx& cx, const std::string& t) {
         else if ((c == ';' && depth == 0) || i == b) {
             std::string d = t.substr(st, i - st);
             size_t colon = d.find(':');
-            if (colon != std::string::npos && d.compare(0, 2, "--") == 0 && cx.vars.size() < 20000)
-                cx.vars[d.substr(0, colon)] = d;
+            if (colon != std::string::npos && d.compare(0, 2, "--") == 0 && cx.vars.size() < 20000) {
+                std::string& v = cx.vars[d.substr(0, colon)];
+                if (v != d) { v = d; changed++; }
+            }
             st = i + 1;
         }
     }
+    return changed;
 }
 
 static std::string ctx_text(const CssCtx& cx, const std::string& src) {
@@ -565,6 +597,16 @@ static std::string ctx_text(const CssCtx& cx, const std::string& src) {
         if (it == cx.vars.end()) continue;
         pick[n] = it->second;
         var_refs(it->second, todo);
+        // a theme island's value for the same name (csslower: --esldark--<name>)
+        if (n.compare(0, 10, "--esldark-") != 0) {
+            std::map<std::string, std::string>::const_iterator dk = cx.vars.find("--esldark-" + n);
+            if (dk != cx.vars.end() && !pick.count(dk->first)) {
+                pick[dk->first] = dk->second;
+                var_refs(dk->second, todo);
+                std::map<std::string, std::string>::const_iterator sel = cx.vars.find("--esldarksel");
+                if (sel != cx.vars.end()) pick[sel->first] = sel->second;
+            }
+        }
     }
     if (pick.empty()) return "";
     std::string t = ":root{";
@@ -578,6 +620,19 @@ static std::string ctx_text(const CssCtx& cx, const std::string& src) {
 static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, int line, void* map) {
     if (css_depth || !str || !str->impl || !str->impl->length || switched_off()
         || exists(std::string(home_dir) + "/cssoff")) {
+        orig_parse_sheet(parser, sheet, str, line, map);
+        return;
+    }
+    // debug aid: a page's measuring script writes <style>/*eslog:...*/</style> to
+    // report into the log (synchronous, and works where errors and requests can't)
+    if (debug_on && str->impl->length > 8 && str->impl->data[0] == '/' && str->impl->data[1] == '*'
+        && str->impl->data[2] == 'e' && str->impl->data[3] == 's' && str->impl->data[4] == 'l'
+        && str->impl->data[5] == 'o' && str->impl->data[6] == 'g' && str->impl->data[7] == ':') {
+        std::string t;
+        utf16_to_utf8(str->impl->data + 2, str->impl->length - 2, t);
+        size_t e = t.rfind("*/");
+        if (e != std::string::npos) t.resize(e);
+        logf("%s", t.c_str());
         orig_parse_sheet(parser, sheet, str, line, map);
         return;
     }
@@ -595,7 +650,7 @@ static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, in
         if (ok) {
             size_t vm = out.find(CSS_VARS_MARK);
             if (vm != std::string::npos) {
-                ctx_add(cx, out.substr(vm + strlen(CSS_VARS_MARK)));
+                if (ctx_add(cx, out.substr(vm + strlen(CSS_VARS_MARK))) && !origin.empty()) ctx_save(origin, cx);
                 out.resize(vm);
             }
         }
@@ -730,6 +785,89 @@ static void* patch_entry(unsigned* fn, void* hook, unsigned w0, unsigned w1, con
     return t;
 }
 
+// Viewport (fix B). BrowserServer tells the browser's adapter the page's viewport
+// (MetaViewportSet) and then every contents size (ContentsSizeChanged); the adapter
+// zooms to window width / contents width and never uses the page's initial scale. So
+// a page laid out for the device (width=device-width, initial-scale=1) that has one
+// element sticking out past the window opened zoomed out to fit it (apple.com at 0.25).
+// Current browsers open such a page at its declared size. Here: once a page declared a
+// layout width or scale, the contents width reported to the adapter is never more
+// than that layout width, so it opens (and stays) at the page's own scale. What sticks
+// out is cut off, as overflow-x:hidden would. Pages without a viewport tag, or whose
+// tag sets neither width nor scale, are fitted to their contents as before.
+// The three senders are in the BrowserServer executable (non-PIE, fixed addresses);
+// calls to them are direct, so they're patched at load like the WebKit hooks.
+typedef void (*LoadStartedFn)(void* self, void* proxy);
+typedef void (*ContentsSizeFn)(void* self, void* proxy, int w, int h);
+typedef void (*MetaViewportFn)(void* self, void* proxy, double is, double mn, double mx, int w, int h, bool us);
+static const unsigned BS_LOADSTARTED = 0x1f640, BS_CONTENTSSIZE = 0x1fb68, BS_METAVIEWPORT = 0x201a4,
+                      BS_TITLEURL = 0x200e4;   // msgTitleAndUrlChanged
+// Debug aid: with the debug file present, a page title starting "eslog:" is written to
+// the log. A measuring script can report through document.title on sites that swallow
+// uncaught errors (GitHub) and where no request can leave the page.
+typedef void (*TitleFn)(void* self, void* proxy, const char* title, const char* url, bool back, bool fwd);
+static TitleFn orig_title_changed;
+static void hook_title_changed(void* self, void* proxy, const char* title, const char* url, bool back, bool fwd) {
+    if (debug_on && title && !strncmp(title, "eslog:", 6)) logf("%s", title);
+    orig_title_changed(self, proxy, title, url, back, fwd);
+}
+static LoadStartedFn orig_load_started;
+static ContentsSizeFn orig_contents_size;
+static MetaViewportFn orig_meta_viewport;
+struct VpPage { void* proxy; int width; };
+static VpPage vp_pages[16];
+
+static VpPage* vp_find(void* proxy, bool make) {
+    for (int i = 0; i < 16; i++) if (vp_pages[i].proxy == proxy) return &vp_pages[i];
+    if (!make) return 0;
+    for (int i = 0; i < 16; i++) if (!vp_pages[i].proxy) { vp_pages[i].proxy = proxy; return &vp_pages[i]; }
+    vp_pages[0].proxy = proxy; return &vp_pages[0];
+}
+
+static void hook_load_started(void* self, void* proxy) {
+    VpPage* p = vp_find(proxy, false);
+    if (p) p->proxy = 0;                                  // a new page: its own tag decides
+    orig_load_started(self, proxy);
+}
+
+static void hook_meta_viewport(void* self, void* proxy, double is, double mn, double mx, int w, int h, bool us) {
+    // BrowserServer sends initial 0.25 (its default minimum) when the tag gave no
+    // scale, and a width of window/0.25 when it gave no width either
+    bool declared = is > 0.2501 || (w > 0 && w < 2048);
+    VpPage* p = vp_find(proxy, declared);
+    if (p) { if (declared) p->width = w; else p->proxy = 0; }
+    if (debug_on) logf("viewport: initial %.2f min %.2f max %.2f width %d%s", is, mn, mx, w, declared ? " (kept)" : "");
+    orig_meta_viewport(self, proxy, is, mn, mx, w, h, us);
+}
+
+static void hook_contents_size(void* self, void* proxy, int w, int h) {
+    VpPage* p = vp_find(proxy, false);
+    if (p && p->width > 0 && w > p->width && !switched_off()) {
+        static int last_w = -1;   // once per new width: GitHub reports hundreds of resizes
+        if (debug_on && w != last_w) logf("viewport: contents %d wide, reported as %d", w, p->width);
+        last_w = w;
+        w = p->width;
+    }
+    orig_contents_size(self, proxy, w, h);
+}
+
+static void install_viewport_hooks() {
+    char exe[256]; ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return;
+    exe[n] = 0;
+    if (!strstr(exe, "/BrowserServer")) return;
+    orig_load_started = (LoadStartedFn)patch_entry((unsigned*)BS_LOADSTARTED, (void*)hook_load_started,
+                                                   0xe92d4010, 0xe1a00001, "viewport: load started");
+    orig_contents_size = (ContentsSizeFn)patch_entry((unsigned*)BS_CONTENTSSIZE, (void*)hook_contents_size,
+                                                     0xe92d41f0, 0xe1a00001, "viewport: contents size");
+    orig_meta_viewport = (MetaViewportFn)patch_entry((unsigned*)BS_METAVIEWPORT, (void*)hook_meta_viewport,
+                                                     0xe92d4ff0, 0xe24dd014, "viewport: meta viewport");
+    if (!orig_load_started || !orig_contents_size || !orig_meta_viewport) logf("viewport: hooks incomplete");
+    if (debug_on)
+        orig_title_changed = (TitleFn)patch_entry((unsigned*)BS_TITLEURL, (void*)hook_title_changed,
+                                                  0xe92d47f0, 0xe1a00001, "debug: eslog titles");
+}
+
 static void install_css_hook() {
     FILE* f = fopen("/proc/self/maps", "r");
     if (!f) return;
@@ -788,4 +926,5 @@ static void install_css_hook() {
 __attribute__((constructor)) static void esl_ctor() {
     cfg_init();
     install_css_hook();
+    install_viewport_hooks();
 }
