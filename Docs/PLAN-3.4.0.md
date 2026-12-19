@@ -1,0 +1,275 @@
+# webOS CE 3.4.0: plan
+
+Status: draft, 2026-12-19. Nothing here is built yet. 3.3.0 is released (Wi-Fi 600207,
+AT&T 600208, both by OTA from 3.2.0).
+
+Three workstreams:
+
+1. **Library refresh**: newer releases of the libraries the browser engine uses to read
+   web and mail content, swapped in place.
+2. **Enterprise Wi-Fi**: a modern wpa_supplicant so WPA2-Enterprise networks (eduroam
+   and others) that refuse TLS 1.0 work again. Users have reported this.
+3. **Browser, second pass**: what es-lower left open in 3.3.0, plus new polyfills.
+
+Delivery is the usual route: bake, then rootfs-diff OTA payloads from 600207 and
+600208 ([OTA-PLAN-3.3.0.md](OTA-PLAN-3.3.0.md) is the template). Marks: 3.4.0 builds
+are 6003xx. `/` must stay under 90% ([KNOWN-ISSUES](../KNOWN-ISSUES.md), 3.2.0 limits);
+the 4G image has the least room.
+
+---
+
+## 1. Library refresh (Tier 1)
+
+### Why
+
+`/usr/lib/libWebKitLuna.so` (the browser engine for the browser and every Mojo and
+Enyo app) links zlib, libpng, libjpeg, giflib, libxml2, sqlite3 and freetype. All seven
+date from 2008 to 2011 and parse content from the web and from mail. Each has a later
+release with the **same SONAME and a compatible ABI**, so the file is replaced in place
+and nothing that links it is rebuilt.
+
+### What
+
+| Library | Ships (3.1.0 rootfs) | Target | Linked by | Notes |
+|---|---|---|---|---|
+| zlib | 1.2.3 | 1.3.1 | 28 binaries, boot path included | Highest blast radius: boot rehearsal required |
+| libpng | 1.2.44 (`libpng12.so.0`) | 1.2.59 | 8 | Last of the 1.2 line. `libpng.so.3` has no users: leave it |
+| libjpeg | 6b (`libjpeg.so.62`) | libjpeg-turbo, jpeg62 ABI | 9 | NEON decoding: Photos and the browser get faster |
+| giflib | 4.1.6 (`libgif.so.4`) | 4.2.3 | libWebKitLuna only | Same API; 5.x is not ABI-compatible |
+| libxml2 | 2.7.2 | 2.9.14 | 17 (PmWiFiService too) | Pin 2.9.x: 2.12+ changes public structs and API |
+| sqlite3 | 3.6.20 | current 3.4x | 7 | Web storage; check `sqlite3-palm-extension` still loads |
+| freetype | 2.3.12 | 2.13.x | 12 | Text could render differently: check by eye. Build without harfbuzz/brotli |
+| c-ares | 1.7.4 | current 1.x | system curl, libpalmsocket, both ssl11 curls | DNS replies are network input; `.so.2` ABI kept |
+
+Left out on purpose:
+
+- **expat** (1.95.8, `libexpat.so.0`): 2.x has a different SONAME, and its users are
+  fontconfig, `fc-cache` and **trenchcoat** (NVRAM and boot). No untrusted input.
+  Not worth the risk.
+- glibc, udev, upstart, BusyBox, Node, Qt, GStreamer, PulseAudio, ICU: foundations or
+  Palm-patched; see the reasoning in the 2026-12-19 session. Fix specific bugs instead.
+
+### How
+
+- **Toolchain**: the Palm PDK `arm-none-linux-gnueabi-` gcc 4.3.3, the same one
+  OpenSSL-legacyWebOS uses (`build-openssl.sh`: `-march=armv7-a -mtune=cortex-a8
+  -mfpu=neon`, no `-mfloat-abi`, so the ELF float-ABI flags match the device). Links
+  against the device's glibc 2.8. Check that each release still builds with gcc 4.3.3:
+  libjpeg-turbo (CMake, NEON assembly path) and sqlite are the likeliest to need care.
+- **ABI check before any device**: for each library, compare exported symbols old vs new
+  (`nm -D --defined-only`); every symbol the old one exported must still exist, with
+  the same symbol version where versioned. Then list every undefined symbol the image's
+  consumers import from it (the `needs` scan from 2026-12-19) and confirm each resolves.
+- **Packaging**: one CE package, `packages/libs-refresh/` (name open), that installs the
+  new files over the stock ones and keeps the stock copies for removal, like the
+  UberKernel audio package. Baked into the image; carried by the OTA as an ipk.
+  Replacing an in-use library: write the new file and rename over the old (never
+  truncate in place); running processes keep the old inode until restart.
+- **Size**: about neutral. libjpeg-turbo is larger than 6b; measure before the bake.
+
+### Testing
+
+- Non-persistent first: copy one library at a time to a test path on device C and run
+  BrowserServer with `LD_LIBRARY_PATH`, before anything replaces a file on `/`.
+- zlib: full boot rehearsal on device C (it loads during boot), then a Luna restart,
+  then an OTA rehearsal.
+- `ce-test-full` (185 tests) on the bake, then on the OTA'd device.
+- By hand: the 16-site browser A/B from ES-LOWER-OTA-PLAN.md, Photos (open, zoom,
+  rotate and crop a large JPEG; compare decode time), an email with PNG/GIF/JPEG
+  attachments, text in the launcher, Settings and the browser (freetype), a WebKit
+  site using local storage (sqlite).
+
+---
+
+## 2. Enterprise Wi-Fi (Tier 2)
+
+### The problem
+
+Users report WPA2-Enterprise networks failing (eduroam named). The device's
+wpa_supplicant is 0.6.10, linked to OpenSSL 0.9.8k, which speaks **TLS 1.0 only**.
+Current RADIUS servers commonly require TLS 1.2 (FreeRADIUS 3.2 defaults to it), so
+PEAP, TTLS and EAP-TLS fail during the TLS tunnel no matter what the user enters.
+
+### What we found (3.1.0 rootfs, 2026-12-19)
+
+- **PmWiFiService** (closed, Palm) owns Wi-Fi. It starts `wpa_supplicant` itself, writes
+  `/tmp/.wpa_supplicant.conf` (`ctrl_interface=/var/run/wpa_supplicant/`), and talks to it
+  **only through the standard control socket** (`/var/run/wpa_supplicant/eth0`):
+  `ATTACH`, `ADD_NETWORK`, `SET_NETWORK`, `ENABLE_NETWORK all`, `STATUS`,
+  `DISCONNECT`, `REASSOCIATE`, `RECONFIGURE`, and the `CTRL-EVENT-*` messages.
+- The network fields it sets are all standard: `ssid`, `key_mgmt` (`NONE`, `WPA-PSK`,
+  `WPA-EAP IEEE8021X`), `psk`, WEP keys, `eap` (PEAP, TTLS, TLS, FAST, LEAP), `identity`,
+  `anonymous_identity`, `password`, `phase1`, `phase2`, `client_cert`, `private_key`,
+  `private_key_passwd`, `pac_file`, `proactive_key_caching`, `priority`, and
+  **`ca_path "/var/ssl/trustedcerts"`**.
+- The driver is the out-of-tree `ar6000` module on `eth0`; the supplicant runs over
+  **wireless extensions** (`wext`). PmWiFiService drives scanning through the driver
+  itself.
+- Palm's wpa_supplicant also registers a Luna service, `com.palm.wifi.supplicant`, whose
+  only methods set debug and message levels. Nothing in the image calls it.
+
+So upstream wpa_supplicant (BSD-licensed, current 2.11) built with `CONFIG_DRIVER_WEXT`
+against CE's OpenSSL 1.1.1 should drop in behind PmWiFiService without touching it.
+
+### Plan
+
+1. **Capture the as-is on a test device (read-only; ask first):** the exact
+   `wpa_supplicant` command line (`ps`), the generated `/tmp/.wpa_supplicant.conf`,
+   and a control-socket transcript (`wpa_cli -p /var/run/wpa_supplicant` with `-d`
+   logging) for an open, a WPA2-PSK and an enterprise join. This fixes what the new
+   binary must accept and print.
+2. **Build** wpa_supplicant 2.11 with the PDK toolchain against `/usr/lib/ssl11`
+   (RPATH, as the TLS packages do), `CONFIG_DRIVER_WEXT=y`, EAP PEAP, TTLS, TLS, FAST,
+   LEAP, MSCHAPv2, GTC, MD5; no D-Bus, no P2P, no nl80211. TLS 1.3 for EAP stays off
+   (the 2.11 default).
+3. **Certificates:** `ca_path /var/ssl/trustedcerts` holds 0.9.8-style hash links. The
+   CE OpenSSL build already finds those (f6ebc14, see KNOWN-ISSUES / mail), so build
+   against that libssl and test with a Certificate Manager-installed private CA.
+4. **Compatibility diff:** replay the step 1 transcript against the new binary on the
+   bench. Watch the `STATUS` fields PmWiFiService parses (`wpa_state`, `ssid`,
+   `key_mgmt`, `pairwise_cipher`) and the event strings; 2.x adds lines, which must not
+   confuse its parser. If something differs, a small compatibility patch in our build.
+5. **Install:** keep Palm's binary as `wpa_supplicant.palm`; the new one goes at
+   `/usr/sbin/wpa_supplicant`. A one-file switch (like the Modern Polyfills preference)
+   puts the old one back without a reflash, for anyone the new one fails.
+6. **Test matrix** (on hardware):
+   - open, WPA2-PSK (TKIP and CCMP), WPA/WPA2 mixed, a WPA2/WPA3 transition-mode router;
+   - enterprise: PEAP-MSCHAPv2 and TTLS-PAP against a local FreeRADIUS 3.2 in Docker
+     with `tls_min_version = "1.2"` (fails on 3.3.0, must pass on 3.4.0), plus EAP-TLS
+     with a client certificate; and a real eduroam network if a tester has one;
+   - sleep and wake, roaming between two APs, router reboot, airplane mode toggle,
+     Luna restart, and the USB-connected state;
+   - the hotspot sign-in (captive portal) path, which also goes through PmWiFiService.
+
+Not expected: WPA3-only (SAE) networks. That likely needs driver and firmware support the
+ar6000 stack doesn't have. Find out during step 1, but don't promise it.
+
+Open questions for the user:
+- Is a tester with real eduroam (or another enterprise network) available?
+- The Wi-Fi fix is independent of the rest. Should it ship early as a hotpatch OTA if
+  it is ready first?
+
+---
+
+## 3. Browser, second pass
+
+Starting point: es-lower shipped in 3.3.0 ([ES-LOWER-OTA-PLAN.md](ES-LOWER-OTA-PLAN.md),
+[packages/es-lower/README.md](../packages/es-lower/README.md),
+[POLYFILLS.md](../packages/es-lower/POLYFILLS.md)). The user's two focus items
+(2026-12-19) are **viewport handling** and **more modern syntax**. Everything else is
+a later list.
+
+### 3.1 Viewport: obey the page's hints
+
+**What happens today (read from source, 2026-12-19; not yet traced on a device).**
+The path is WebKit → BrowserServer → BrowserAdapter → the app:
+
+1. WebKit parses `<meta name="viewport">` and calls `BrowserPage::viewportTagParsed`
+   in BrowserServer ([../BrowserServer](../../BrowserServer) `Src/BrowserPage.cpp`).
+   It clamps the values, sets the **layout width** (never narrower than the window),
+   and sends `MetaViewportSet` to the adapter. This part works.
+2. BrowserAdapter (`/usr/lib/BrowserPlugins/BrowserAdapter.so`, source in
+   [../BrowserAdapter](../../BrowserAdapter), isis-project, Apache 2.0; its strings and
+   API match the shipped plugin) stores the scales but **never uses `initialScale`**.
+   In `msgContentsSizeChanged` it fits the page: zoom = window width / **contents**
+   width. `minZoom` is also always raised to that fit zoom.
+3. The Enyo web view's `metaViewportSet` handler is an empty function
+   (`enyo/0.10/.../BasicWebView.js`), so the browser app never steps in.
+
+So a page that says `width=device-width, initial-scale=1` but has one element wider
+than the window (common: a lowered flex row that no longer shrinks, a wide image, an
+off-screen menu) is zoomed out until the whole overflow fits. That matches the
+apple.com, homedepot.com and GitHub symptoms. Desktop pages without a viewport tag are
+correct to fit-to-width and must keep doing so.
+
+A second suspect: on a new page the adapter deletes its stored viewport when the first
+`(0,0)` contents size arrives. If `MetaViewportSet` can arrive before that, the page's
+hints are thrown away. The device trace settles it.
+
+**The rule to implement**, as current mobile browsers do:
+- the page declared `initial-scale` or `width=device-width`: zoom = initial-scale
+  × window width / layout width (1.0 for the common case), and the minimum zoom is
+  that, not "fit the overflow". Horizontal overflow is scrolled or clipped, never
+  zoomed away;
+- `minimum-scale`/`maximum-scale`/`user-scalable=no` keep working as now;
+- no viewport tag: unchanged, fit to width.
+
+**Where to fix it, in order of preference:**
+1. **In BrowserServer, through the es-lower shim** (already loaded there, under the
+   Modern Polyfills switch). The stock BrowserServer exports
+   `BrowserPage::viewportTagParsed` and `BrowserServerBase::msgContentsSizeChanged`
+   with symbols. Calls inside the executable don't go through the PLT, so these need
+   the load-time patch the shim already uses for CSSParser, not plain interposition.
+   When the page declared a viewport, report a contents width no wider than the layout
+   width, so the adapter's own fit comes out at the page's scale. Cost: overflowing
+   content is clipped rather than scrollable sideways. Ships with es-lower, needs no
+   new binaries.
+2. **Rebuild BrowserAdapter.so from source** with the rule above. The correct fix
+   (sideways scroll keeps working), but a new binary inside every app that uses a web
+   view. Needs the isis build deps (AdapterBase, npapi headers, Piranha, pbnjson) and
+   a check that its YAP message set matches the 3.0.5 BrowserServer.
+3. Binary-patch the stripped stock BrowserAdapter.so: only if 2 won't build.
+
+**Steps:** (a) trace on test device C, with permission: BrowserServer debug output
+and the adapter's messages for 6 sites (apple.com, homedepot.com, github.com, a
+`width=device-width` blog, a desktop page with no tag, a `user-scalable=no` web app).
+Log every `MetaViewportSet` and contents size in order. (b) Prototype fix 1 and
+compare the 16-site A/B. (c) Decide between 1 and 2 on the results.
+
+### 3.2 More modern syntax
+
+What es-lower already does: every **classic** script (external, inline and `on*=`)
+goes through `v8::Script::Compile`, and SWC lowers it to ES5: arrows, classes,
+`let`/`const`, destructuring, spread, template literals, optional chaining, async and
+generators, class fields, BigInt literals (as calls). So the remaining gaps are
+not ES6 basics but these:
+
+1. **ES modules: the big one.** `<script type="module">` never reaches the compiler,
+   because WebKit 534 doesn't know the type and skips it. Pages without a `nomodule`
+   fallback come up blank (new reddit, archive.org, Mastodon). Also `import()`,
+   `import.meta`, top-level `await`. Approach to prototype: the shim (or `dom.js`)
+   finds module scripts, then fetches each module graph, lowers every module to a
+   CommonJS-style function with SWC (`module: commonjs`), links them with a small
+   loader in polyfill.js, and runs them in dependency order after the classic scripts,
+   as `defer` would. Import maps too. Start with one site; measure the time cost.
+2. **Regex syntax V8 2.5 can't parse:** lookbehind, named groups, `\p{…}` property
+   escapes, the `v` flag. SWC lowers only some; one such regex literal throws out the
+   whole file. Count them in the A/B failure logs, then add a pass that rewrites what
+   can be rewritten (named groups → numbered plus a groups map) and turns the rest
+   into a `RegExp` call that fails at run time instead of at parse.
+3. **`eval` and `new Function`** skip lowering on purpose (feature detection). Some
+   frameworks generate modern code through `new Function`. Measure how often it
+   fails; if it matters, lower when the source contains modern syntax and the
+   unlowered compile fails.
+4. **Speed.** First visit costs about 4.5 s per MB of script, and every script compiles
+   twice (open question from 3.3.0). Fix the double compile first; it is pure waste.
+
+Native modern syntax in V8 2.5 (patching its parser) is not on the list: it would mean
+rebuilding the engine every app shares.
+
+### 3.3 Later, if there is room
+
+- CSS layout regressions (weather.gov nav; the flex rows behind the zoom-out, which
+  3.1 hides but doesn't fix); CSS Grid for simple track lists.
+- Real `crypto.getRandomValues`/`randomUUID` from `/dev/urandom`, and
+  `crypto.subtle.digest` through the ssl11 libcrypto, as native functions from the shim.
+- Polyfills inside iframes and workers (reCAPTCHA's iframe failed).
+- A small `Intl` subset; a KaiOS user-agent switch in Preferences (user-approved
+  2026-12-13); WOFF2 fallback in csslower.
+
+### Testing
+
+The 16-site A/B again (before vs after), the es-lower test page, Help and System Updates
+release notes, Atlas, and the user's app list (FeedSpider 2, Plex, MeTube, video player).
+Each new native hook gets a bake-time prologue check, like the existing ones.
+
+---
+
+## Order
+
+1. Wi-Fi step 1 (capture) and the Tier 1 ABI checks: both cheap, and they decide the
+   rest.
+2. Wi-Fi build and bench; Tier 1 builds in parallel.
+3. Browser: the viewport trace and the module-loader prototype first.
+4. Bake (everything finished, per the bake rule), fresh flash, `ce-test-full`, OTA from
+   600207 and 600208, soak, then AT&T once Wi-Fi passes.
