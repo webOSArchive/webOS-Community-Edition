@@ -239,8 +239,33 @@ needs the same measuring pass.
    a check that its YAP message set matches the 3.0.5 BrowserServer.
 3. Binary-patch the stripped stock BrowserAdapter.so: only if 2 won't build.
 
-**Next steps:** (1) fix A in csslower, then GitHub's org and repo pages on the device;
-(2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
+**Status, 2026-12-19 (later):**
+- Fix A is in (4139180): csslower marks every wrapping rule with
+  `-webkit-box-lines:multiple`, and dom.js turns a marked horizontal box into a block
+  with floated children. On a served copy of the GitHub org page the Pinned tiles wrap
+  two per row and the page goes from 2168 to 1558 px (the rest is the header row,
+  next).
+- **On the live GitHub site it does nothing**, because GitHub has no classic scripts:
+  every script is `type="module"` (plus JSON and an import map). WebKit 534 compiles
+  none of them, so the shim's `Script::Compile` hook never fires and polyfill.js,
+  dom.js included, never runs. The same is true of any page with no classic script.
+- **Needed: run the polyfill in every page, scripts or not.** libWebKitLuna has
+  `WebCore::FrameLoader::dispatchDidClearWindowObjectInWorld(DOMWrapperWorld*)` and
+  `WebCore::ScriptController::executeScript(const String&, bool, ShouldAllowXSS)`
+  (local symbols, hookable like the CSS parser and the user-agent hooks). Hook the
+  first; for the main world, compile an empty script through the second, which
+  enters the page's context and lets the existing hook run polyfill.js. Unknowns: the
+  `Frame*`/`ScriptController*` offsets, and whether the call fires before a page has
+  a window shell. This is also the entry point the ES-modules loader (3.2) needs.
+- **3.3.0 bug found on the way** (346d80b, ships with 3.4.0, user decision): the
+  shim's 32-bit millisecond clock went negative on 2026-12-16 18:00 UTC, and while it
+  is negative polyfill.js is never loaded. Windows alternate every ~24.9 days (good
+  again 2027-01-10 15:00 UTC, bad again from 2027-02-04 11:00 UTC). With the fixed
+  shim on d3a223af, the es-lower test page passed every check again (the d3 check
+  needs a `d3.min.js` the repo doesn't carry). Device restored to as-shipped after.
+
+**Next steps:** (1) ~~fix A~~ done; the run-everywhere hook above, then GitHub's live
+org and repo pages; (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were
 throwaway; rebuild them as `tools/` scripts when this work starts.
 
