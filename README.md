@@ -6,6 +6,35 @@ You can also download 3.2.0 as a Doctor for a full system flash. See Releases fo
 
 <a href="Meta/webOS-Moon-Bright.png"><img src="Meta/webOS-Moon-Bright.png" width="256">
 
+## 3.3.0 Features
+
+3.3.0 is primarily a bug fix and polish release, addressing issues HP left behind in 2011.
+
+### Web Browser Improvements
+- Modern websites work better. The browser now rewrites modern JavaScript and CSS on the fly into a form its 2011 engine understands, fills in missing web features, and presents a more modern signature to servers.
+- Use the "Modern Polyfills" switch in Browser preferences to turn this on or off (below Enable JavaScript).
+
+### Sound
+- The long-lived audio issue on the TouchPad is fixed! Thanks to community members, grainy or crackly audio is resolved permanently. Root cause was the audio chip's clock not re-locking after playback stopped or the device woke. This is the first kernel ever delivered by an OTA update.
+
+### Games
+- Bluetooth gamepad support 1.3.0 is built in: DualShock 4 v2, the d-pad and analog sticks, and clean disconnects and reconnects.
+- Games now get controller access in a safer way. Game ports that add their own controller setup leave the new one alone.
+- Note: Games that use a Bluetooth controller may need to be re-installed.
+
+### Mail and certificates
+- Certificates installed with Certificate Manager work again. Since 3.2.0, mail accounts on servers with a self-signed or private-CA certificate couldn't connect.
+
+### Passwords
+- Show/Hide on password fields: Wi-Fi, the device passcode, account sign-ins, captive portals, and first-use webOS Account sign-in.
+
+### Calendar
+- Fixes to Calendar reminders, and pop-ups are off by default (reminders go straight to the notification bar). Turn it back on with the Pop-up Alerts switch under Event Reminders in Preferences.
+
+### System
+- More free storage: the update frees about 42 MB on the system partition, avoiding low-storage warning by moving auto-correct dictionaries off the system partition. After a fresh flash or Full Erase, auto-correct starts about a minute after first use, once they're unpacked.
+- The modal "Device May Not Charge" popup has been removed and replaced with a "Third Party Charger Detected" banner when a non-HP charger is connected
+
 ## 3.2.0 Features
 
 webOS CE 3.2.0 adds more features and bugs fixes that were not available in the final commercial release, or from previous community contributions...
