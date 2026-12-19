@@ -440,6 +440,272 @@ fn island_copies<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, isl: &Vars<'
     copies
 }
 
+/// Component-scoped custom properties: names defined only on ordinary rules (Primer's
+/// `.PageLayoutRoot{--pane-width-large:100%}`, with @media variants), never globally.
+/// var() of such a name had no value, so the declaration was dropped. A rule that uses
+/// one gets, after it, a copy for elements inside each defining selector S (`S X`)
+/// and, when S is one compound, for the defining element itself (`X` with S's
+/// classes added); a definer's @media variants get copies in the same @media.
+/// Names with more than SCOPED_MAX_DEFINERS definers are skipped (too generic to pay
+/// for), and a sheet gets at most SCOPED_MAX_COPIES copies.
+const SCOPED_MAX_DEFINERS: usize = 8;
+const SCOPED_MAX_COPIES: usize = 3000;
+
+fn var_names(tl: &TokenList, out: &mut Vec<String>) {
+    for t in &tl.0 {
+        match t {
+            TokenOrValue::Var(v) => {
+                out.push(v.name.ident.0.as_ref().to_string());
+                if let Some(f) = &v.fallback { var_names(f, out); }
+            }
+            TokenOrValue::Function(f) => var_names(&f.arguments, out),
+            _ => {}
+        }
+    }
+}
+
+fn prop_var_names(p: &Property) -> Vec<String> {
+    let mut v = Vec::new();
+    match p {
+        Property::Custom(c) if !dashed(p) => var_names(&c.value, &mut v),
+        Property::Unparsed(u) => var_names(&u.value, &mut v),
+        _ => {}
+    }
+    v
+}
+
+struct Definer<'i> { sel: String, own: Vars<'i>, media: Vec<(MediaList<'i>, Vars<'i>)> }
+
+/// Whether one of `sel`'s compounds includes every simple selector of compound `c`
+/// (`.card .t` has `.card`; `.a.b>.x` has `.b`).
+fn has_compound(sel: &str, c: &str) -> bool {
+    let simple = |s: &str| -> Vec<String> {
+        let mut out = Vec::new(); let mut cur = String::new(); let mut depth = 0i32;
+        for ch in s.chars() {
+            if depth == 0 && (ch == '.' || ch == '#' || ch == '[' || ch == ':') && !cur.is_empty() && !cur.ends_with(':') { out.push(std::mem::take(&mut cur)); }
+            match ch { '(' | '[' => depth += 1, ')' | ']' => depth -= 1, _ => {} }
+            cur.push(ch);
+        }
+        if !cur.is_empty() { out.push(cur); }
+        out
+    };
+    let want = simple(c.trim());
+    if want.is_empty() { return false; }
+    let mut depth = 0i32; let mut comp = String::new(); let mut comps = Vec::new();
+    for ch in sel.chars() {
+        match ch {
+            '(' | '[' => { depth += 1; comp.push(ch) }
+            ')' | ']' => { depth -= 1; comp.push(ch) }
+            ' ' | '>' | '+' | '~' if depth == 0 => { if !comp.is_empty() { comps.push(std::mem::take(&mut comp)); } }
+            _ => comp.push(ch),
+        }
+    }
+    if !comp.is_empty() { comps.push(comp); }
+    comps.iter().any(|k| { let have = simple(k); want.iter().all(|w| have.contains(w)) })
+}
+
+/// The definer shares an #id or a .class with one of the rule's compounds: the same
+/// element, so its other simple selectors go into that compound.
+/// `#nav.light` + `#nav.open .link` -> `#nav.open.light .link`;
+/// `.lv[data-cap]` + `.lv>*` -> `.lv[data-cap]>*`.
+fn merge_on_shared(sel: &str, def: &str) -> Option<String> {
+    if !single_compound(def) { return None; }
+    if let Some(m) = merge_on_id(sel, def) { return Some(m); }
+    let d = def.trim();
+    // the definer's simple selectors
+    let mut simples: Vec<String> = Vec::new(); let mut cur = String::new(); let mut depth = 0i32;
+    for ch in d.chars() {
+        if depth == 0 && (ch == '.' || ch == '#' || ch == '[' || ch == ':') && !cur.is_empty() && !cur.ends_with(':') { simples.push(std::mem::take(&mut cur)); }
+        match ch { '(' | '[' => depth += 1, ')' | ']' => depth -= 1, _ => {} }
+        cur.push(ch);
+    }
+    if !cur.is_empty() { simples.push(cur); }
+    let classes: Vec<&String> = simples.iter().filter(|s| s.starts_with('.')).collect();
+    if classes.is_empty() { return None; }
+    // compounds of sel, with their spans
+    let b = sel.as_bytes(); let mut spans = Vec::new(); let mut st = 0; let mut dep = 0i32;
+    for (i, &c) in b.iter().enumerate() {
+        match c { b'(' | b'[' => dep += 1, b')' | b']' => dep -= 1, b' ' | b'>' | b'+' | b'~' if dep == 0 => { if i > st { spans.push((st, i)); } st = i + 1; } _ => {} }
+    }
+    if st < b.len() { spans.push((st, b.len())); }
+    for (a, e) in spans {
+        let comp = &sel[a..e];
+        let has = |s: &str| { let mut f = 0; while let Some(i) = comp[f..].find(s) { let end = f + i + s.len(); if end == comp.len() || !comp[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return true; } f = end; } false };
+        if classes.iter().any(|c| has(c)) {
+            // insert the missing simple selectors before any pseudo-element/class tail
+            let add: String = simples.iter().filter(|s| !has(s)).cloned().collect();
+            let cut = comp.find("::").or_else(|| comp.find(':')).unwrap_or(comp.len());
+            return Some(format!("{}{}{}{}", &sel[..a + cut], add, &comp[cut..], &sel[e..]));
+        }
+    }
+    None
+}
+
+fn merge_on_id(sel: &str, def: &str) -> Option<String> {
+    if !single_compound(def) { return None; }
+    let d = def.trim();
+    let id_start = d.find('#')?;
+    let id_end = d[id_start + 1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(|i| id_start + 1 + i).unwrap_or(d.len());
+    let id = &d[id_start..id_end];
+    let rest = format!("{}{}", &d[..id_start], &d[id_end..]);
+    // find the id in sel as a whole token
+    let mut from = 0;
+    while let Some(i) = sel[from..].find(id) {
+        let at = from + i;
+        let end = at + id.len();
+        if end == sel.len() || !sel[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            // end of that compound
+            let mut depth = 0i32; let mut j = end;
+            for (k, ch) in sel[end..].char_indices() {
+                match ch { '(' | '[' => depth += 1, ')' | ']' => depth -= 1, ' ' | '>' | '+' | '~' if depth == 0 => { j = end + k; break; } _ => {} }
+                j = end + k + ch.len_utf8();
+            }
+            return Some(format!("{}{}{}", &sel[..j], rest, &sel[j..]));
+        }
+        from = end;
+    }
+    None
+}
+
+fn single_compound(sel: &str) -> bool {
+    let mut depth = 0i32;
+    for c in sel.trim().chars() {
+        match c { '(' | '[' => depth += 1, ')' | ']' => depth -= 1, ' ' | '>' | '+' | '~' | ',' if depth == 0 => return false, _ => {} }
+    }
+    true
+}
+
+fn scoped_copies<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, src_len: usize) -> usize {
+    let budget = std::cell::Cell::new((src_len / 8).max(20_000));
+    // definitions of names the global scope lacks, by selector
+    let mut defs: Vec<Definer<'i>> = Vec::new();
+    let add = |defs: &mut Vec<Definer<'i>>, sr: &lightningcss::rules::style::StyleRule<'i>, media: Option<&MediaList<'i>>| {
+        let mut v: Vars = HashMap::new();
+        for p in sr.declarations.declarations.iter().chain(sr.declarations.important_declarations.iter()) {
+            if let Property::Custom(c) = p {
+                // a bare 0 is a placeholder the page fills in at run time (Primer's
+                // PageLayout: --pane-width-size:0 until an inline style sets it);
+                // applying it made the sidebar 0 wide
+                let placeholder = { let t = prop_css(p, false); let v = t.splitn(2, ':').nth(1).unwrap_or("").trim(); v == "0" || v == "0px" };
+                if dashed(p) && !placeholder && !base.contains_key(c.name.as_ref()) { v.insert(c.name.as_ref().to_string(), c.value.clone()); }
+            }
+        }
+        if v.is_empty() { return; }
+        let sel = match sr.selectors.to_css_string(PrinterOptions::default()) { Ok(s) => s, Err(_) => return };
+        // :root/html/body definitions (in @media too) are the global passes' business
+        if sel.split(',').any(|p| matches!(p.trim(), ":root" | "html" | "body" | "*" | ":host")) || is_global_selector(&sel, sr.declarations.declarations.iter().filter(|p| dashed(p)).count()) { return; }
+        let d = match defs.iter_mut().position(|d| d.sel == sel) {
+            Some(i) => &mut defs[i],
+            None => { defs.push(Definer { sel, own: HashMap::new(), media: Vec::new() }); defs.last_mut().unwrap() }
+        };
+        match media {
+            None => d.own.extend(v),
+            Some(q) => d.media.push((q.clone(), v)),
+        }
+    };
+    for r in rules.iter() {
+        match r {
+            CssRule::Style(sr) => add(&mut defs, sr, None),
+            CssRule::Media(m) => for r2 in &m.rules.0 { if let CssRule::Style(sr) = r2 { add(&mut defs, sr, Some(&m.query)); } },
+            _ => {}
+        }
+    }
+    if defs.is_empty() { return 0; }
+    // name -> definers
+    let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, d) in defs.iter().enumerate() {
+        let mut names: Vec<&String> = d.own.keys().collect();
+        for (_, mv) in &d.media { names.extend(mv.keys()); }
+        names.sort(); names.dedup();
+        for n in names { by_name.entry(n.clone()).or_default().push(i); }
+    }
+    by_name.retain(|_, v| v.len() <= SCOPED_MAX_DEFINERS);
+    let mut copies = 0;
+    let emit = |text: &str, out: &mut Vec<CssRule<'i>>| -> usize {
+        // a byte budget: selector lists multiply (parts x definers x 2)
+        if text.len() > budget.get() || text.len() > 3000 { return 0; }
+        budget.set(budget.get() - text.len());
+        let css: &'static str = Box::leak(text.to_string().into_boxed_str());
+        match StyleSheet::parse(css, popts()) { Ok(ss) => { let n = ss.rules.0.len(); out.extend(ss.rules.0); n } Err(_) => 0 }
+    };
+    fn walk<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, defs: &[Definer<'i>], by_name: &HashMap<String, Vec<usize>>,
+                outer: Option<String>, copies: &mut usize, emit: &dyn Fn(&str, &mut Vec<CssRule<'i>>) -> usize) {
+        let mut out = Vec::with_capacity(rules.len());
+        for mut r in rules.drain(..) {
+            let mut extra: Vec<CssRule<'i>> = Vec::new();
+            match &mut r {
+                CssRule::Style(sr) if *copies < SCOPED_MAX_COPIES => {
+                    let d = &sr.declarations;
+                    let mut used: Vec<usize> = Vec::new();
+                    for p in d.declarations.iter().chain(d.important_declarations.iter()) {
+                        for n in prop_var_names(p) { if let Some(v) = by_name.get(&n) { used.extend(v.iter().copied()); } }
+                    }
+                    used.sort(); used.dedup();
+                    if !used.is_empty() {
+                        let own = sr.selectors.to_css_string(PrinterOptions::default()).unwrap_or_default();
+                        let parts: Vec<String> = split_top(&own).iter().map(|p| p.trim().to_string()).collect();
+                        for di in used {
+                            let df = &defs[di];
+                            // the definer's base scope, then each @media variant (only what differs)
+                            let mut scopes: Vec<(Option<String>, Vars<'i>)> = vec![(None, df.own.clone())];
+                            for (q, mv) in &df.media {
+                                let mut v = df.own.clone(); v.extend(mv.clone());
+                                scopes.push((Some(q.to_css_string(PrinterOptions::default()).unwrap_or_default()), v));
+                            }
+                            let gscope = Scope { top: None, base };
+                            let base_txt: Vec<Option<String>> = {
+                                let s0 = Scope { top: Some(&scopes[0].1), base };
+                                d.declarations.iter().map(|p| (false, p)).chain(d.important_declarations.iter().map(|p| (true, p)))
+                                    .map(|(imp, p)| if uses_var(p) { resolve_one(p, s0).map(|m| prop_css(&m, imp)) } else { None }).collect()
+                            };
+                            for (si, (q, sv)) in scopes.iter().enumerate() {
+                                if si > 0 && outer.is_some() { break; }   // no @media inside @media
+                                let sc = Scope { top: Some(sv), base };
+                                let mut text = String::new();
+                                for (k, (imp, p)) in d.declarations.iter().map(|p| (false, p)).chain(d.important_declarations.iter().map(|p| (true, p))).enumerate() {
+                                    if !uses_var(p) { continue; }
+                                    let m = match resolve_one(p, sc) { Some(m) => prop_css(&m, imp), None => continue };
+                                    let same = if si == 0 { resolve_one(p, gscope).map(|g| prop_css(&g, imp)) == Some(m.clone()) }
+                                               else { base_txt[k].as_ref() == Some(&m) };
+                                    if same { continue; }
+                                    if !text.is_empty() { text.push(';'); }
+                                    text.push_str(&m);
+                                }
+                                if text.is_empty() { continue; }
+                                let mut sels = Vec::new();
+                                for dpart in split_top(&df.sel) {
+                                    let dp = dpart.trim();
+                                    for x in &parts {
+                                        // `.card .t` already sits in .card: the rule itself, scoped
+                                        if single_compound(dp) && has_compound(x, dp) { sels.push(x.clone()); continue; }
+                                        // same #id in both: the same element, so merge into that compound
+                                        if let Some(m) = merge_on_shared(x, dp) { sels.push(m); continue; }
+                                        sels.push(format!("{} {}", dp, x));
+                                        if single_compound(dp) { sels.push(on_self(x, dp)); }
+                                    }
+                                }
+                                let rule = format!("{}{{{}}}", sels.join(","), text);
+                                let rule = match q { Some(q) => format!("@media {}{{{}}}", q, rule), None => rule };
+                                *copies += emit(&rule, &mut extra);
+                            }
+                        }
+                    }
+                }
+                CssRule::Media(m) => {
+                    let q = m.query.to_css_string(PrinterOptions::default()).unwrap_or_default();
+                    walk(&mut m.rules.0, base, defs, by_name, Some(q), copies, emit);
+                }
+                _ => {}
+            }
+            out.push(r);
+            out.extend(extra);
+        }
+        *rules = out;
+    }
+    walk(rules, base, &defs, &by_name, None, &mut copies, &emit);
+    copies
+}
+
 /// Custom properties redefined inside top-level @media blocks (Apple: a gallery
 /// tile 930px wide, 688px under max-width:1068px). Resolving only the global value
 /// gives the widest layout at every width. So:
@@ -1045,7 +1311,10 @@ fn fix_block(sel: &str, body: &str) -> String {
     let wrap = match wrap { Some(w) => w, None => return body.to_string() };
     let marker = if wrap.ends_with("!important") { "-webkit-box-lines:multiple!important" } else { "-webkit-box-lines:multiple" };
     let mut v: Vec<&str> = split_decls(body).into_iter()
-        .filter(|d| { let d = d.trim(); !(d == "display:-webkit-box" || d == "display:-webkit-inline-box" || d.starts_with("-webkit-box-")) })
+        .filter(|d| { let d = d.trim(); !(d == "display:-webkit-box" || d == "display:-webkit-inline-box"
+            // container properties go; the element's own as an item of its parent stay
+            // (GitHub's tab list: flex-grow:1 with wrap shrank to 706px and hid Insights)
+            || (d.starts_with("-webkit-box-") && !d.starts_with("-webkit-box-flex") && !d.starts_with("-webkit-box-ordinal-group"))) })
         .collect();
     v.push(marker);
     v.join(";")
@@ -1240,6 +1509,7 @@ fn run(input: &str) -> Result<String, String> {
         (c, o) => o.or(c),
     };
     let icopies = match &island { Some((isel, iv)) => island_copies(&mut ss.rules.0, &vars, iv, isel), None => 0 };
+    let scopies = if std::env::var_os("ESL_NOSCOPED").is_some() { 0 } else { scoped_copies(&mut ss.rules.0, &vars, src.len()) };
     let mcopies = media_vars(&mut ss.rules.0, &vars);
     let mut vp = VarPass { vars: Scope { top: None, base: &vars }, resolved: 0, dropped: 0 };
     ss.visit(&mut vp).map_err(|_| "visit".to_string())?;
@@ -1255,7 +1525,7 @@ fn run(input: &str) -> Result<String, String> {
     if out.is_empty() { out.push_str("/**/"); }   // empty output reads as a failure to the shim
     if !mine.is_empty() { out.push_str(VARS_MARK); out.push_str(&mine); }
     if std::env::var_os("ESL_VERBOSE").is_some() {
-        eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies, {} island copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, icopies, src.len(), out.len());
+        eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies, {} island copies, {} scoped copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, icopies, scopies, src.len(), out.len());
     }
     Ok(out)
 }

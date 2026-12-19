@@ -311,6 +311,18 @@ systemic" was right; each fix below is general, found on these two sites:
   `<style>/*eslog:TEXT*/</style>`; viewport decisions are logged once per width.
   A long log line is cut at the first newline.
 
+**CSS variables, layer 2 (2026-12-19):** component-scoped custom properties are
+resolved by copies (README, csslower table). On GitHub's repo page this restored the
+UnderlineNav's real behaviour: the "More" button is hidden unless the tabs overflow,
+and with the wrap pass keeping the list's flex-grow, "Insights" shows. Output growth:
+GitHub's sheets within budget; Apple's globalheader 160 → 184 KB.
+Layer 3 (values set at run time) needs a delivery path: cross-origin `cssRules` are
+null to page JS on WebKit 534 (checked on GitHub's CDN), but a `content:"…"` string in
+a same-origin rule survives in the CSSOM. Options: the shim's compile hook prepends a
+`__eslVars.push(…)` statement to the next script compiled in the page, with dom.js
+forcing a compile (`Function('')`) after inserts; or the shim writes the table into a
+same-origin `<style>` it adds. Needs the frame/context mapping the page-start hook has.
+
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were

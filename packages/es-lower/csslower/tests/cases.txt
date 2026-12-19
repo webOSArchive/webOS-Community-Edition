@@ -41,3 +41,9 @@ a:focus-visible{color:red} ==> a:focus{color:red}
 @media (max-width:47.99em){.a{display:none}} ==> @media (max-width:767.84px){.a{display:none}}
 .m{display:contents}.n{display:block} ==> .m{display:contents;-webkit-marquee-style:alternate}.n{display:block;-webkit-marquee-style:scroll}
 .n{display:block} ==> .n{display:block}
+.root{--w:100%;--gap:4px}@media (min-width:768px){.root{--w:256px}}.pane{width:var(--w);margin:var(--gap)} ==> .root .pane,.pane.root{width:100%;margin:4px}@media (min-width:768px){.root .pane,.pane.root{width:256px}}
+.card{--c:red}.card .t{color:var(--c)} ==> .card .t{color:red}
+#nav.light{--c:red}#nav.open .link{color:var(--c)} ==> #nav.open.light .link{color:red}
+.lv[data-cap]{--m:24px}.lv>*{min-width:var(--m)} ==> .lv[data-cap]>*{min-width:24px}
+.root{--w:0}.pane{width:var(--w)} ==> /**/
+.l{display:flex;flex-wrap:wrap;flex-grow:1} ==> .l{-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;display:-webkit-flex;display:flex;-webkit-box-lines:multiple}
