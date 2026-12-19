@@ -64,10 +64,13 @@ static const char* envor(const char* k, const char* d) {
     return v ? v : d;
 }
 
-static long now_ms() {
+// 64-bit on purpose: long is 32 bits on the TouchPad, and seconds * 1000 in a long
+// wraps every 49.7 days and is negative half of that time. It broke the polyfill
+// retry below from 2026-12-16 (no page got polyfill.js until the sign flipped back).
+static long long now_ms() {
     struct timeval tv;
     gettimeofday(&tv, 0);
-    return tv.tv_sec * 1000L + tv.tv_usec / 1000;
+    return (long long)tv.tv_sec * 1000LL + tv.tv_usec / 1000;
 }
 
 static void logf(const char* fmt, ...) {
@@ -286,7 +289,7 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
     }
     std::string in = base + ".in", tmp = base + ".tmp", err = base + ".err";
     if (!write_file(in, src.data(), src.size())) return false;
-    long t0 = now_ms();
+    long long t0 = now_ms();
     pid_t pid = fork();
     if (pid == 0) {
         int i = open(in.c_str(), O_RDONLY);
@@ -339,7 +342,7 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
     if (ok && read_file(tmp, out) && !out.empty()) {
         rename(tmp.c_str(), js.c_str());
         logf("lowered %s %lu->%lu %ldms", name.c_str(), (unsigned long)src.size(),
-             (unsigned long)out.size(), now_ms() - t0);
+             (unsigned long)out.size(), (long)(now_ms() - t0));
         trim_cache();
         return true;
     }
@@ -349,7 +352,7 @@ static bool lower_with(const char* bin, const char* ext, const std::string& src,
         return false;
     }
     write_file(bad, "", 0);
-    logf("lower-failed %s %ldms%s%s", name.c_str(), now_ms() - t0,
+    logf("lower-failed %s %ldms%s%s", name.c_str(), (long)(now_ms() - t0),
          why.empty() ? "" : " ", why.c_str());
     return false;
 }
@@ -372,8 +375,8 @@ static void ensure_polyfills() {
     Local<Object> g = Context::GetCurrent()->Global();
     Local<String> flag = String::New("__eslPoly");
     if (g->Has(flag)) return;
-    static long poly_tried;
-    if (!poly_loaded && now_ms() - poly_tried > 10000) {   // cryptofs may not be up yet
+    static long long poly_tried;      // 0: never tried, so the first context always reads
+    if (!poly_loaded && (!poly_tried || now_ms() - poly_tried > 10000)) {   // cryptofs may not be up yet
         poly_tried = now_ms();
         if (read_file(poly_path, poly_src) && !poly_src.empty()) poly_loaded = true;
         else poly_src.clear();
