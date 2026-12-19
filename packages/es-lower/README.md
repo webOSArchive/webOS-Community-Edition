@@ -183,7 +183,7 @@ runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a 
 | math | `calc()`/`min()`/`max()`/`clamp()` and `vw`/`vh` folded to px at 1024×768, 1rem = 16px; `width:min(P%,X)` → `width:P%;max-width:X` | none of these exist in WebKit 534 |
 | `aspect-ratio` | `height:0;padding-bottom:N%` (or a px height when the width is px); never on img/video/iframe | image cards collapse to zero height without it |
 | `:is()`/`:where()` | expanded to selector lists; `:not(a,b)` → `:not(a):not(b)` | Lightning CSS's nesting output is full of `:is()` |
-| flex-wrap | `-webkit-box` taken back out of wrapping containers | the 2009 model can't wrap: a wrapping row became one endless line |
+| flex-wrap | `-webkit-box` taken back out of wrapping containers; every rule asking for wrap also gets `-webkit-box-lines:multiple` as a marker, which `dom.js` turns into floats at run time | the 2009 model can't wrap: a wrapping row became one endless line. Utility CSS (Primer, Bootstrap, Tailwind) puts `display:flex` and `flex-wrap:wrap` in separate rules, so only the cascade knows which elements wrap (GitHub's Pinned tiles: page 2168 px wide → 1558) |
 | dedupe | identical adjacent rules dropped | Lightning CSS writes `:-webkit-any()` and `:is()` twins that expand to the same thing |
 
 `tools/sites.sh <nduid> cssoff …` A/Bs stylesheets alone. Custom properties travel

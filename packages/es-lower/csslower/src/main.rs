@@ -11,6 +11,11 @@
 //!     that is exact (compound arguments, or a complex argument standing alone).
 //!  4. flexbox: the 2009 model can't wrap, so -webkit-box is taken back out of
 //!     containers that ask for flex-wrap: wrap (they fall back to block flow).
+//!     Every rule that asks for wrapping also gets -webkit-box-lines:multiple, which
+//!     WebKit 534 parses and cascades but never lays out. It is a marker: utility CSS
+//!     (Primer, Bootstrap, Tailwind) sets display:flex and flex-wrap:wrap in separate
+//!     rules, so no one rule sees both, and the polyfill re-lays boxes that end up
+//!     with the marker (dom.js, "flex-wrap").
 //! Exits 1 if the sheet can't be handled; the shim then keeps the original.
 //! Context in and out: see run().
 
@@ -827,13 +832,18 @@ fn fix_block(sel: &str, body: &str) -> String {
         for d in split_decls(body) { physical(d, &mut v); }
         v.join(";")
     } else { body.to_string() };
-    if !(body.contains("flex-wrap:wrap") || body.contains("flex-flow:row wrap") || body.contains("flex-flow:wrap")
-        || body.contains("flex-flow:column wrap")) {
-        return body.to_string();
-    }
-    split_decls(body).into_iter()
+    // the wrapping declaration, if any: flex-wrap:wrap|wrap-reverse, or a flex-flow with wrap
+    let wrap = split_decls(body).into_iter().map(|d| d.trim()).find(|d| {
+        let (n, v) = match d.split_once(':') { Some(x) => x, None => return false };
+        (n == "flex-wrap" || n == "flex-flow") && v.split(|c: char| c == ' ' || c == '!').any(|t| t == "wrap" || t == "wrap-reverse")
+    });
+    let wrap = match wrap { Some(w) => w, None => return body.to_string() };
+    let marker = if wrap.ends_with("!important") { "-webkit-box-lines:multiple!important" } else { "-webkit-box-lines:multiple" };
+    let mut v: Vec<&str> = split_decls(body).into_iter()
         .filter(|d| { let d = d.trim(); !(d == "display:-webkit-box" || d == "display:-webkit-inline-box" || d.starts_with("-webkit-box-")) })
-        .collect::<Vec<_>>().join(";")
+        .collect();
+    v.push(marker);
+    v.join(";")
 }
 
 fn split_decls(body: &str) -> Vec<&str> {

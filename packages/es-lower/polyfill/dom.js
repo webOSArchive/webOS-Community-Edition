@@ -354,6 +354,71 @@
       return h.slice(0, 4).join('') + '-' + h.slice(4, 6).join('') + '-' + h.slice(6, 8).join('') + '-' + h.slice(8, 10).join('') + '-' + h.slice(10).join('');
     };
 
+  // flex-wrap. The 2009 -webkit-box can't wrap, so a wrapping row of tiles becomes
+  // one endless line and the browser zooms the whole page out to fit it. csslower
+  // marks every rule that asks for wrapping with -webkit-box-lines:multiple, which
+  // WebKit 534 cascades but never lays out, so the cascade has already decided which
+  // elements wrap, even when display:flex and flex-wrap:wrap sit in separate utility
+  // rules. Here, a horizontal box that carries the marker becomes a block whose
+  // children float left: they fill a line and wrap, as flex-wrap would (no grow,
+  // shrink or justify). Elements the page hides stay hidden: an element is only
+  // marked while its own computed display is a box, and a resize starts over.
+  if (d.addEventListener && w.getComputedStyle && d.getElementsByTagName) (function () {
+    var CLS = '__eslw', re = /(^|\s)__eslw(\s|$)/, styled = 0, timer = 0;
+    var style = function () {
+      if (styled) return;
+      var h = d.head || d.getElementsByTagName('head')[0];
+      if (!h) return;
+      var s = d.createElement('style');
+      // three classes outrank the single-class utility that made it a box
+      s.appendChild(d.createTextNode(
+        '.__eslw.__eslw.__eslw{display:block!important}' +
+        '.__eslw.__eslw.__eslwi{display:inline-block!important}' +
+        '.__eslw.__eslw.__eslw>*{float:left}' +
+        '.__eslw.__eslw.__eslw:after{content:"";display:table;clear:both}'));
+      h.appendChild(s);
+      styled = 1;
+    };
+    var scan = function () {
+      timer = 0;
+      if (!d.body) return;
+      var all = d.body.getElementsByTagName('*'), hits = [];
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (re.test(el.className || '')) continue;
+        var cs = w.getComputedStyle(el, null);
+        if (!cs || cs.getPropertyValue('-webkit-box-lines') !== 'multiple') continue;
+        var disp = cs.getPropertyValue('display');
+        if (disp !== '-webkit-box' && disp !== '-webkit-inline-box') continue;
+        if (cs.getPropertyValue('-webkit-box-orient') === 'vertical') continue;   // a column doesn't widen the page
+        hits.push([el, disp === '-webkit-inline-box']);
+      }
+      if (!hits.length) return;
+      style();
+      for (var j = 0; j < hits.length; j++)
+        hits[j][0].className += ' ' + CLS + (hits[j][1] ? ' __eslwi' : '');
+    };
+    var later = function (ms) { if (!timer) timer = setTimeout(scan, ms); };
+    var reset = function () {
+      var m = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [], list = [];
+      for (var i = 0; i < m.length; i++) list.push(m[i]);
+      for (var k = 0; k < list.length; k++)
+        list[k].className = list[k].className.replace(/(^|\s)__eslwi?(?=\s|$)/g, '');
+      later(200);
+    };
+    // content added later (React, lazy sections): rescan once the DOM settles. A
+    // mutation listener slows every DOM change in this WebKit, so it only lives
+    // until 15 s after load.
+    var inserted = function () { later(500); };
+    d.addEventListener('DOMNodeInserted', inserted, false);
+    d.addEventListener('DOMContentLoaded', function () { scan(); }, false);
+    w.addEventListener('load', function () {
+      scan();
+      setTimeout(function () { d.removeEventListener('DOMNodeInserted', inserted, false); later(0); }, 15000);
+    }, false);
+    w.addEventListener('resize', reset, false);
+  })();
+
   // document.currentScript: the last script element in the document is the
   // running one for parser-inserted scripts, which is the common case.
   if (!('currentScript' in d)) {

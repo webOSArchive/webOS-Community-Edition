@@ -35,6 +35,7 @@ when the browser lacks it.
 | `matches`, `closest`, `toggleAttribute` | dom.js | |
 | `remove`, `before`, `after`, `replaceWith`, `append`, `prepend`, `replaceChildren` | dom.js | |
 | `requestAnimationFrame` | dom.js | timer-based |
+| flex-wrap layout | dom.js | a horizontal `-webkit-box` whose cascade ends with csslower's `-webkit-box-lines:multiple` marker becomes a block with floated children (wraps; no grow, shrink or justify). Scans at DOMContentLoaded and load, on DOM inserts for 15 s after load, and again after a resize |
 | `performance.now`, `timing`, `getEntriesByType`, `mark`/`measure` stubs | dom.js | timing values are approximate |
 | `document.currentScript` | dom.js | the last script element |
 | `crypto.randomUUID` | dom.js | only if a real `crypto.getRandomValues` exists (it doesn't on this WebKit, so nothing is added) |

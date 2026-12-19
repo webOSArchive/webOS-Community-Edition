@@ -3,7 +3,7 @@
 :is(:is(.s ul) details) summary{color:red} ==> .s ul details summary{color:red}
 .p :is(h1,h2)>a{color:red} ==> .p h1>a,.p h2>a{color:red}
 .h:not(:is(:hover,:focus)):after{color:red} ==> .h:not(:hover):not(:focus):after{color:red}
-.q{display:flex;flex-wrap:wrap} ==> .q{-webkit-flex-wrap:wrap;flex-wrap:wrap;display:-webkit-flex;display:flex}
+.q{display:flex;flex-wrap:wrap} ==> .q{-webkit-flex-wrap:wrap;flex-wrap:wrap;display:-webkit-flex;display:flex;-webkit-box-lines:multiple}
 .q{display:flex;flex-direction:column} ==> .q{-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;display:-webkit-box;display:-webkit-flex;display:flex}
 @media (width >= 600px){.r{color:red}} ==> @media (min-width:600px){.r{color:red}}
 .a{margin-inline-start:4px;padding-inline:1px 2px;text-align:start} ==> .a{text-align:left;margin-left:4px;padding-left:1px;padding-right:2px}
@@ -21,3 +21,8 @@ a{float:left;clear:both;zoom:1;color:red;--x:1px} ==> a{float:left;clear:both;zo
 :root{--w:930px}@media (max-width:1068px){:root{--w:688px}}.t{width:var(--w);color:red} ==> .t{color:red;width:930px}@media (max-width:1068px){.t{width:688px}}
 .a{inset:1px 2px 3px} ==> .a{top:1px;right:2px;bottom:3px;left:2px}
 .a{inset-inline:0;inset-block:5px 6px} ==> .a{top:5px;bottom:6px;left:0;right:0}
+# utility CSS: wrap in its own rule gets the marker, keeping !important; nowrap keeps Lightning CSS's single
+.flex-wrap{flex-wrap:wrap!important} ==> .flex-wrap{-webkit-flex-wrap:wrap!important;flex-wrap:wrap!important;-webkit-box-lines:multiple!important}
+.flex-nowrap{flex-wrap:nowrap!important} ==> .flex-nowrap{-webkit-box-lines:single!important;-webkit-flex-wrap:nowrap!important;flex-wrap:nowrap!important}
+.r{flex-flow:row wrap} ==> .r{-webkit-flex-flow:wrap;flex-flow:wrap;-webkit-box-lines:multiple}
+.wr{flex-wrap:wrap-reverse} ==> .wr{-webkit-flex-wrap:wrap-reverse;flex-wrap:wrap-reverse;-webkit-box-lines:multiple}
