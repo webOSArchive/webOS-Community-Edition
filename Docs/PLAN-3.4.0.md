@@ -316,12 +316,20 @@ resolved by copies (README, csslower table). On GitHub's repo page this restored
 UnderlineNav's real behaviour: the "More" button is hidden unless the tabs overflow,
 and with the wrap pass keeping the list's flex-grow, "Insights" shows. Output growth:
 GitHub's sheets within budget; Apple's globalheader 160 → 184 KB.
-Layer 3 (values set at run time) needs a delivery path: cross-origin `cssRules` are
-null to page JS on WebKit 534 (checked on GitHub's CDN), but a `content:"…"` string in
-a same-origin rule survives in the CSSOM. Options: the shim's compile hook prepends a
-`__eslVars.push(…)` statement to the next script compiled in the page, with dom.js
-forcing a compile (`Function('')`) after inserts; or the shim writes the table into a
-same-origin `<style>` it adds. Needs the frame/context mapping the page-start hook has.
+**Layer 3 (2026-12-19):** values set at run time. csslower appends a table of the
+declarations it couldn't resolve (cross-origin `cssRules` are null to page JS, checked
+on all 21 GitHub CDN sheets); the shim queues it and runs `__eslRTq.push(…)` before the
+next script the page compiles, and dom.js forces a compile with an empty `<script>`
+on DOMContentLoaded, load and inserts. dom.js resolves per element (cycles invalid,
+memoised per defining element) and writes `SELECTOR[data-eslrt="N"]` rules into one
+sheet. Cost lessons from d3a223af: every sheet rewrite is a full GitHub restyle
+(~1.4 s), so growth-only reruns wait 8 s after load and unchanged state is skipped; a
+getComputedStyle wrapper slowed every layout read and was dropped; media are
+evaluated directly (matchMedia's probe restyles the page per query). On GitHub's repo
+page it writes 21 rules (PageLayout spacing); nothing visibly changes yet, because the
+About pane's width only matters once the wrap pass honours flex-basis (next).
+Heartbeat probes on GitHub die after ~15 s in about half the loads with the committed
+polyfill too (BrowserServer idle, timers stop): not from this work, not yet understood.
 
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B

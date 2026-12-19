@@ -47,3 +47,4 @@ a:focus-visible{color:red} ==> a:focus{color:red}
 .lv[data-cap]{--m:24px}.lv>*{min-width:var(--m)} ==> .lv[data-cap]>*{min-width:24px}
 .root{--w:0}.pane{width:var(--w)} ==> /**/
 .l{display:flex;flex-wrap:wrap;flex-grow:1} ==> .l{-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-flex:1;-webkit-flex-grow:1;flex-grow:1;display:-webkit-flex;display:flex;-webkit-box-lines:multiple}
+@media (width<=calc(48rem - .02px)){.a{display:none}} ==> @media (max-width:767.98px){.a{display:none}}

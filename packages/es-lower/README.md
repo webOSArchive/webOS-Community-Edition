@@ -185,8 +185,9 @@ runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a 
 |---|---|---|
 | `var()` | resolved from the sheet's global custom properties (`:root`, `html`, `body`, and "theme" selectors: class-only or attribute-only, defining 50+ of them or listed with `:root`, not dark/high-contrast/colourblind variants), plus those earlier sheets from the same origin defined (the shim keeps them per origin, saved in `cache/vars-<origin hash>.css` so a second visit has them whatever the load order, and passes them in) | WebKit 534 has no custom properties; sites like The Verge use thousands. GitHub's themes are `[data-color-mode=light][data-light-theme=light]` |
 | theme islands | the plain dark theme's values travel as `--esldark-<name>`; a rule whose `var()`s come out differently in it gets a copy for `ISLAND X, X ISLAND` | Primer switches theme per element: GitHub's logged-out header is a dark island in a light page and showed dark text on dark |
-| scoped custom properties | a name defined only on ordinary rules (never globally), like Primer's `.PageLayoutRoot{--pane-width-large:…}`: a rule using it gets copies for elements inside each definer (`S X`), for the definer itself (`X` + S's classes), merged into a compound that shares S's class or id, or the rule itself when it already includes S; @media variants of the definer get copies in that @media. Skipped: names with 9+ definers, bare `0` placeholders (filled in at run time), copies over a byte budget (an eighth of the sheet, at least 20 KB). `ESL_NOSCOPED=1` turns the pass off | previously such declarations were dropped. Runtime values (`style="--x:…"`, `setProperty`) still aren't seen: page JS can't read cross-origin `cssRules` (all 21 of GitHub's CDN sheets return null), so that layer needs the shim to deliver a table |
-| media queries | `rem`/`em` → px (×16) | 534 evaluates neither; GitHub's `(width>=63.25rem)` never matched, so mobile-only header parts showed |
+| scoped custom properties | a name defined only on ordinary rules (never globally), like Primer's `.PageLayoutRoot{--pane-width-large:…}`: a rule using it gets copies for elements inside each definer (`S X`), for the definer itself (`X` + S's classes), merged into a compound that shares S's class or id, or the rule itself when it already includes S; @media variants of the definer get copies in that @media. Skipped: names with 9+ definers, bare `0` placeholders (filled in at run time), copies over a byte budget (an eighth of the sheet, at least 20 KB). `ESL_NOSCOPED=1` turns the pass off | previously such declarations were dropped |
+| runtime custom properties | declarations whose `var()` has no static value, every non-global definition and the globals they reach go into a JSON table after the CSS (`/*@@eslrt@@*/`; media queries lowered to px `min`/`max`). The shim cuts it off, queues it, and pushes it into `window.__eslRTq` just before the next script the page compiles; dom.js then resolves values set at run time (`style="--x:…"`, `style.setProperty('--x',…)`) per element and writes rules `SELECTOR[data-eslrt="N"]{…}` into one `<style>` (see POLYFILLS.md). `ESL_NORT=1` turns the table off | page JS can't read the sheets: all 21 of GitHub's CDN sheets give `cssRules` null cross-origin. GitHub's tables: 60–150 KB per sheet |
+| media queries | `rem`/`em` → px (×16); px-only `calc()` folded (`calc(768px - .02px)` → `767.98px`) | 534 evaluates neither; GitHub's `(width>=63.25rem)` never matched, so mobile-only header parts showed |
 | Lightning CSS, target Safari 5 | nesting, media-query ranges, colour syntax, `-webkit-` prefixes including the 2009 `-webkit-box` flexbox | |
 | logical properties | `margin-inline-start` → `margin-left` etc., left-to-right | Lightning CSS's own fallback emits 19 `:lang()` selectors per rule |
 | math | `calc()`/`min()`/`max()`/`clamp()` and `vw`/`vh` folded to px at 1024×768, 1rem = 16px; `width:min(P%,X)` → `width:P%;max-width:X` | none of these exist in WebKit 534 |
@@ -209,9 +210,9 @@ and the source is remembered as failed.
 - **No SVG, MathML or WebGL in this WebKit build.** `SVGElement` etc. are stubbed so
   `instanceof` tests don't throw. Inline `<svg>` icons are redrawn on a canvas by
   dom.js; SVG images (`<img src=x.svg>`, CSS backgrounds, masks) still don't draw.
-- **Custom properties set in a `style` attribute** (GitHub's `--pane-width-size`)
-  can't be resolved ahead of time, so rules using them lose the declaration (the
-  repo page's About sidebar falls below the README instead of beside it).
+- **Custom properties read back from computed style.** `getComputedStyle(el)
+  .getPropertyValue('--x')` returns `''`: wrapping getComputedStyle slowed every layout
+  read. Inline values (`el.style.getPropertyValue('--x')`) are answered.
 - **CSS Grid** has no WebKit 534 equivalent; grid layouts fall back to block flow.
 - **Regex features** (`u`/`y`/`s` flags, lookbehind, named groups) are only partly
   lowered by SWC.

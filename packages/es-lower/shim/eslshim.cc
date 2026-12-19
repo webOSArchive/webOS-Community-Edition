@@ -393,6 +393,42 @@ static void ensure_polyfills() {
     }
 }
 
+// CSS variables set at run time (layer 3): csslower appends a JSON table of the
+// declarations it couldn't resolve. Stylesheets of the CDN origin are closed to page
+// script (cssRules is null cross-origin), so the table travels here instead: queued
+// as sheets are parsed, and pushed into window.__eslRTq by a small script run just
+// before the next script the page compiles (dom.js inserts `<script>;</script>`
+// when it wants the queue flushed). dom.js resolves and applies it.
+static std::vector<std::string> rt_pending;
+static size_t rt_pending_bytes;
+static const size_t RT_PENDING_MAX = 4 << 20;
+
+static void rt_queue(const std::string& json) {
+    while (!rt_pending.empty() && rt_pending_bytes + json.size() > RT_PENDING_MAX) {
+        rt_pending_bytes -= rt_pending.front().size();
+        rt_pending.erase(rt_pending.begin());
+    }
+    rt_pending.push_back(json);
+    rt_pending_bytes += json.size();
+}
+
+static void deliver_rt() {
+    if (rt_pending.empty() || !Context::InContext()) return;
+    std::string js = "(function(q){";
+    for (size_t i = 0; i < rt_pending.size(); i++) { js += "q.push("; js += rt_pending[i]; js += ");"; }
+    js += "if(window.__eslRTgo)window.__eslRTgo();})(window.__eslRTq||(window.__eslRTq=[]));";
+    rt_pending.clear();
+    rt_pending_bytes = 0;
+    TryCatch tc;
+    ScriptOrigin o(String::New("eslower:vars.js"));
+    Local<Script> sc = real_compile(String::New(js.data(), js.size()), &o, 0, Handle<String>());
+    if (!sc.IsEmpty()) sc->Run();
+    if (tc.HasCaught()) {
+        String::Utf8Value m(tc.Exception());
+        logf("vars table threw: %s", *m ? *m : "?");
+    }
+}
+
 namespace v8 {
 
 Local<Script> Script::Compile(Handle<String> source, ScriptOrigin* origin,
@@ -402,6 +438,7 @@ Local<Script> Script::Compile(Handle<String> source, ScriptOrigin* origin,
     if (depth || switched_off()) return real_compile(source, origin, pre_data, script_data);
     depth++;
     ensure_polyfills();
+    deliver_rt();
     Local<Script> r;
     {
         TryCatch tc;
@@ -506,6 +543,7 @@ struct CssCtx { std::map<std::string, std::string> vars; };
 static std::vector<std::pair<std::string, CssCtx> > css_ctx;
 static const char* CSS_SRC_MARK = "\n/*@@eslsrc@@*/\n";
 static const char* CSS_VARS_MARK = "\n/*@@eslvars@@*/\n";
+static const char* CSS_RT_MARK = "\n/*@@eslrt@@*/\n";
 
 static int ctx_add(CssCtx& cx, const std::string& t);
 
@@ -648,6 +686,11 @@ static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, in
         std::string in = ctx.empty() ? src : ctx + CSS_SRC_MARK + src;
         ok = lower_with(css_bin_path, ".css", in, nm, out, CSS_TIMEOUT_MS);
         if (ok) {
+            size_t rm = out.find(CSS_RT_MARK);
+            if (rm != std::string::npos) {
+                rt_queue(out.substr(rm + strlen(CSS_RT_MARK)));
+                out.resize(rm);
+            }
             size_t vm = out.find(CSS_VARS_MARK);
             if (vm != std::string::npos) {
                 if (ctx_add(cx, out.substr(vm + strlen(CSS_VARS_MARK))) && !origin.empty()) ctx_save(origin, cx);

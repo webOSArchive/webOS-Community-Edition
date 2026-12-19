@@ -49,6 +49,28 @@ when the browser lacks it.
 | `Window` | dom.js | constructor name for `instanceof Window` |
 | `SVGElement`, `SVGSVGElement`, `MathMLElement`, `ShadowRoot` | dom.js | stubs only, so `instanceof` checks return false instead of throwing. Nothing renders |
 
+## CSS custom properties at run time (dom.js)
+
+csslower resolves `var()` ahead of time; values a page sets on elements it can't see.
+It sends a table instead (through the shim, see README): `r` = declarations using a
+name with no static value, `d` = non-global definitions, `g` = the globals they reach.
+dom.js:
+
+- finds elements setting custom properties: `[style*="--"]` plus inline declarations
+  written with `style.setProperty('--x', …)` (kept in `style.__eslv`; WebKit 534 drops
+  unknown properties, so the wrapper stores them and `getPropertyValue`/`removeProperty`
+  answer from there);
+- takes the names they set and every definition that depends on them (reverse index);
+- for each `r` entry using one: queries its selector (pseudo-elements and `:hover`
+  etc. stripped for the query), resolves the value at each element (nearest ancestor
+  with an inline value or a matching `d` selector and media; self-reference invalid;
+  fallbacks honoured), and writes `SELECTOR[data-eslrt="N"]{prop:value}` with the
+  original pseudo parts, `!important` and `@media`, into one `<style data-esl=vars>`;
+  that sheet goes through csslower like any other, so calc() etc. are lowered;
+- reruns on DOMContentLoaded, load, `setProperty`, and page growth (8 s apart once
+  loaded; skipped when nothing changed); stops at 800 ms of work per run, 400 elements
+  per selector, 3000 rules.
+
 ## V8 2.5 bug fixes (fixes.js)
 
 | Bug | Fix | Broke |

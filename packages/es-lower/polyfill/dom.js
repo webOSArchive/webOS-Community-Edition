@@ -650,6 +650,316 @@
     w.addEventListener('load', run, false);
   })();
 
+  // CSS custom properties set at run time (layer 3). csslower resolves var() ahead of
+  // time from the sheets; values a page sets on an element (`style="--x:…"`, React's
+  // style.setProperty('--x', …)) it can't see. For those it sends a table (through the
+  // shim, into window.__eslRTq): the declarations that use a name with no static
+  // value, the sheets' scoped definitions, and the global values they reference.
+  // Here: find the elements that set custom properties, work out which declarations
+  // that affects, resolve them for each element they match (inheritance: the nearest
+  // ancestor defining a name wins; a value is computed where it's defined), and write
+  // each as a rule with the original selector plus a per-element attribute, so
+  // :hover, ::before, !important and the cascade still behave. Also answers
+  // getPropertyValue('--x') on inline styles. (Not computed ones: wrapping
+  // getComputedStyle slowed every layout read, and pages rarely ask.)
+  if (d.addEventListener && EP && d.querySelectorAll) (function () {
+    var R = [], byName = {}, defsByName = {}, G = {}, timer = 0, styleEl = null, lastCss = '', nextId = 0, busy = 0;
+    var usedBy = {}, writes = 0, loaded = false, defSeq = 0, runStamp = 0, lastRun = 0, lastSig = '', BUDGET_MS = 800, MAX_TARGETS = 400;
+    var definers = [], decls = [], badSel = {}, MAX_RULES = 3000;
+    var NAME = /var\(\s*(--[\w-]+)/g;
+    var namesIn = function (v) { var out = [], m; NAME.lastIndex = 0; while ((m = NAME.exec(v))) out.push(m[1]); return out; };
+    var trim = function (s) { return String(s).replace(/^\s+|\s+$/g, ''); };
+    var isVar = function (n) { return typeof n === 'string' && n.charAt(0) === '-' && n.charAt(1) === '-'; };
+    var ingest = function () {
+      var q = w.__eslRTq;
+      if (!q || !q.length) return;
+      for (var i = 0; i < q.length; i++) {
+        var t = q[i], j, k, ns;
+        for (j = 0; j < t.r.length; j++) {
+          var e = t.r[j];
+          R.push(e); ns = namesIn(e[4]);
+          for (k = 0; k < ns.length; k++) (byName[ns[k]] || (byName[ns[k]] = [])).push(e);
+        }
+        for (j = 0; j < t.d.length; j++) {
+          var df = t.d[j]; df.id = ++defSeq; (defsByName[df[2]] || (defsByName[df[2]] = [])).push(df);
+          ns = namesIn(df[3]);
+          for (k = 0; k < ns.length; k++) (usedBy[ns[k]] || (usedBy[ns[k]] = [])).push(df[2]);
+        }
+        for (var g in t.g) if (t.g.hasOwnProperty(g)) G[g] = t.g[g];
+      }
+      q.length = 0;
+    };
+    // top-level split (outside parens and quotes)
+    var split = function (s, ch) {
+      var out = [], lvl = 0, st = 0, qt = '';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (qt) { if (c === qt) qt = ''; continue; }
+        if (c === '"' || c === "'") qt = c;
+        else if (c === '(' || c === '[') lvl++;
+        else if (c === ')' || c === ']') lvl--;
+        else if (c === ch && !lvl) { out.push(s.slice(st, i)); st = i + 1; }
+      }
+      out.push(s.slice(st));
+      return out;
+    };
+    var parseStyle = function (txt) {
+      var o = null, parts = split(txt || '', ';');
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i], c = p.indexOf(':');
+        if (c < 0) continue;
+        var n = trim(p.slice(0, c));
+        if (isVar(n)) (o || (o = {}))[n] = trim(p.slice(c + 1)).replace(/\s*!important$/, '');
+      }
+      return o;
+    };
+    var mqCache = {};
+    // csslower lowered these to min/max-width/height in px: evaluated here directly
+    // (matchMedia's probe <style> restyles the whole page, per query)
+    var mq = function (q) {
+      if (!q) return true;
+      if (q in mqCache) return mqCache[q];
+      var de = d.documentElement, W = (de && de.clientWidth) || w.innerWidth, H = (de && de.clientHeight) || w.innerHeight;
+      var any = false, list = split(q, ',');
+      for (var i = 0; i < list.length && !any; i++) {
+        var t = trim(list[i]).toLowerCase(), neg = false, ok = true;
+        if (/^not\s/.test(t)) { neg = true; t = t.slice(4); }
+        t = t.replace(/^only\s+/, '');
+        var parts = t.split(/\s+and\s+/);
+        for (var j = 0; j < parts.length && ok; j++) {
+          var c = trim(parts[j]), m;
+          if (c === 'screen' || c === 'all' || c === '') continue;
+          if (c === 'print' || c === 'speech') { ok = false; continue; }
+          m = c.match(/^\(\s*(min|max)-(width|height)\s*:\s*([\d.]+)px\s*\)$/);
+          if (m) {
+            var v = m[2] === 'width' ? W : H, n = parseFloat(m[3]);
+            ok = m[1] === 'min' ? v >= n : v <= n;
+          } else if (/^\(\s*orientation\s*:\s*landscape\s*\)$/.test(c)) ok = W >= H;
+          else if (/^\(\s*orientation\s*:\s*portrait\s*\)$/.test(c)) ok = H > W;
+          else ok = false;   // features this browser can't have (hover, color schemes, ...)
+        }
+        any = neg ? !ok : ok;
+      }
+      return (mqCache[q] = any);
+    };
+    var matches = function (el, sel) {
+      if (badSel[sel]) return false;
+      try { return el.matches ? el.matches(sel) : el.webkitMatchesSelector(sel); } catch (e) { badSel[sel] = 1; return false; }
+    };
+    // [value, element it's defined on] for name n as seen from el
+    // a definition's elements, marked once per run (testing each ancestor with
+    // matches() for every definition cost seconds on GitHub)
+    var deadline = 0, where = '', OVER = {};
+    var tick = function (at) { where = at; if (deadline && Date.now() > deadline) throw OVER; };
+    var defOn = function (df, a) {
+      if (df.stamp !== runStamp) {
+        tick('def ' + df[0].slice(0, 80));
+        df.stamp = runStamp;
+        var key = '__eslD' + df.id, els = null;
+        if (!badSel[df[0]] && mq(df[1])) { try { els = d.querySelectorAll(df[0]); } catch (e) { badSel[df[0]] = 1; } }
+        if (els) for (var i = 0; i < els.length; i++) els[i][key] = runStamp;
+      }
+      return a['__eslD' + df.id] === runStamp;
+    };
+    var lookup = function (n, el) {
+      var ds = defsByName[n];
+      for (var a = el; a && a.nodeType === 1; a = a.parentNode) {
+        if (a.__eslRV && a.__eslRV.hasOwnProperty(n)) return [a.__eslRV[n], a];
+        if (ds) for (var i = ds.length - 1; i >= 0; i--) if (defOn(ds[i], a)) return [ds[i][3], a];
+      }
+      return G.hasOwnProperty(n) ? [G[n], d.documentElement] : null;
+    };
+    // a name's value where it's defined, computed once per pass (memo on the
+    // defining element); a name that refers back to itself is invalid, as in CSS
+    var memoStamp = 1, BUSY = {};
+    var resolveName = function (n, el, depth) {
+      var f = lookup(n, el);
+      if (!f) return null;
+      var a = f[1], m = a.__eslM;
+      if (!m || m.s !== memoStamp) m = a.__eslM = { s: memoStamp, v: {} };
+      if (m.v.hasOwnProperty(n)) return m.v[n] === BUSY ? null : m.v[n];
+      m.v[n] = BUSY;
+      var r = subst(f[0], a, depth + 1);
+      m.v[n] = r;
+      return r;
+    };
+    var subst = function (v, el, depth) {
+      if (depth > 16) return null;
+      tick('subst ' + v.slice(0, 60));
+      var out = '', i = 0;
+      for (;;) {
+        var k = v.indexOf('var(', i);
+        if (k < 0) { out += v.slice(i); break; }
+        out += v.slice(i, k);
+        var p = k + 4, lvl = 1;
+        while (p < v.length && lvl) { var c = v.charAt(p); if (c === '(') lvl++; else if (c === ')') lvl--; p++; }
+        if (lvl) return null;
+        var parts = split(v.slice(k + 4, p - 1), ','), name = trim(parts[0]);
+        var fb = parts.length > 1 ? trim(parts.slice(1).join(',')) : null, r = resolveName(name, el, depth);
+        if (r === null && fb !== null) r = subst(fb, el, depth + 1);
+        if (r === null) return null;
+        out += r; i = p;
+      }
+      return out;
+    };
+    var PSEUDO_EL = /::?(before|after|first-line|first-letter|selection|placeholder|marker|backdrop|-webkit-[a-z-]+|-moz-[a-z-]+)(\([^)]*\))?\s*$/i;
+    var DYNAMIC = /:(hover|focus-visible|focus-within|focus|active|visited)\b/g;
+    // the elements that set custom properties now
+    var collect = function () {
+      var i, el, rv, names = {}, n = 0;
+      for (i = 0; i < definers.length; i++) definers[i].__eslRV = null;
+      definers = [];
+      var els = d.querySelectorAll('[style*="--"]');
+      for (i = 0; i < els.length; i++) {
+        el = els[i]; rv = parseStyle(el.getAttribute('style'));
+        if (rv) { el.__eslRV = rv; definers.push(el); }
+      }
+      if (decls.length) {
+        var all = d.getElementsByTagName('*');
+        for (i = 0; i < all.length; i++) {
+          el = all[i]; var st = el.style;
+          if (st && st.__eslv) {
+            rv = el.__eslRV || (el.__eslRV = {});
+            for (var k in st.__eslv) if (st.__eslv.hasOwnProperty(k)) rv[k] = st.__eslv[k];
+            if (definers.indexOf(el) < 0) definers.push(el);
+          }
+        }
+      }
+      for (i = 0; i < definers.length; i++) for (var nm in definers[i].__eslRV) if (!names[nm]) { names[nm] = 1; n++; }
+      return n ? names : null;
+    };
+    var run = function () {
+      timer = 0;
+      ingest();
+      if (!R.length || !d.body) return;
+      var t0 = Date.now();
+      runStamp = t0; lastRun = t0; memoStamp++;
+      mqCache = {};
+      tick('collect');
+      var aff = collect();
+      if (!aff) { if (lastCss) write(''); return; }
+      // nothing that matters changed since the last run: skip (GitHub inserts nodes
+      // for a minute after load, and a run costs ~0.5 s)
+      tick('sig');
+      var sig = R.length + '|' + d.getElementsByTagName('*').length + '|' + decls.length;
+      for (var si = 0; si < definers.length; si++) sig += '|' + definers[si].getAttribute('style');
+      if (sig === lastSig) return;
+      lastSig = sig;
+      // names whose definitions depend on the ones set at run time
+      var work = [];
+      for (var an in aff) work.push(an);
+      while (work.length) {
+        var up = usedBy[work.pop()];
+        if (up) for (var ui = 0; ui < up.length; ui++) if (!aff[up[ui]]) { aff[up[ui]] = 1; work.push(up[ui]); }
+      }
+      var rules = [], stamp = {}, mark = [];
+      for (var name in aff) {
+        var es = byName[name];
+        if (!es) continue;
+        for (var e = 0; e < es.length && rules.length < MAX_RULES && Date.now() - t0 < BUDGET_MS; e++) {
+          var en = es[e];
+          if (en.__eslRun === t0) continue;
+          en.__eslRun = t0;
+          var parts = split(en[0], ',');
+          for (var pi = 0; pi < parts.length; pi++) {
+            var part = trim(parts[pi]), pm = part.match(PSEUDO_EL);
+            var host = trim((pm ? part.slice(0, pm.index) : part).replace(DYNAMIC, ''));
+            if (!host || host === '*' || badSel[host]) continue;   // every element: not worth it
+            var ts;
+            try { ts = d.querySelectorAll(host); } catch (x) { badSel[host] = 1; continue; }
+            for (var ti = 0; ti < ts.length && ti < MAX_TARGETS && rules.length < MAX_RULES; ti++) {
+              var t = ts[ti], v = subst(en[4], t, 0);
+              if (v === null) continue;
+              var id = t.__eslRid || (t.__eslRid = ++nextId);
+              if (!stamp[id]) { stamp[id] = 1; mark.push(t); }
+              var sel = pm ? part.slice(0, pm.index) + '[data-eslrt="' + id + '"]' + part.slice(pm.index) : part + '[data-eslrt="' + id + '"]';
+              var rule = sel + '{' + en[3] + ':' + v + (en[2] ? '!important' : '') + '}';
+              rules.push(en[1] ? '@media ' + en[1] + '{' + rule + '}' : rule);
+            }
+          }
+        }
+      }
+      for (var mi = 0; mi < mark.length; mi++)
+        if (mark[mi].getAttribute('data-eslrt') !== String(mark[mi].__eslRid)) mark[mi].setAttribute('data-eslrt', String(mark[mi].__eslRid));
+      write(rules.join('\n'));
+      var lm = w.__eslLayoutMs; if (lm) { lm.vars = (lm.vars || 0) + Date.now() - t0; lm.varRules = rules.length; }
+    };
+    var write = function (css) {
+      if (css === lastCss) return;
+      lastCss = css;
+      busy++; writes++;
+      if (!styleEl) {
+        styleEl = d.createElement('style');
+        styleEl.setAttribute('data-esl', 'vars');
+        (d.head || d.documentElement).appendChild(styleEl);
+      }
+      styleEl.textContent = css;
+      busy--;
+    };
+    var safeRun = function () {
+      var t = Date.now();
+      deadline = t + 3 * BUDGET_MS;
+      try { run(); } catch (e) {
+        timer = 0;
+        w.__eslRTerr = e === OVER ? 'over budget at ' + where : String(e && e.stack || e);
+      }
+      deadline = 0;
+      var lm = w.__eslLayoutMs;
+      if (lm) { lm.vMax = Math.max(lm.vMax || 0, Date.now() - t); lm.vWrites = writes; }
+    };
+    // Every rewrite of the sheet makes WebKit restyle the whole page (over a second on
+    // GitHub): runs prompted by page growth alone are spaced 8 s apart once loaded
+    var schedule = function (ms, growth) {
+      if (timer) return;
+      var gap = lastRun ? (growth && loaded ? 8000 : 2000) - (Date.now() - lastRun) : 0;
+      timer = setTimeout(safeRun, Math.max(ms, gap));
+    };
+    w.__eslRTrun = safeRun;
+    // ask the shim for tables queued since the last script: compiling any script does it
+    var flush = function () {
+      busy++;
+      try {
+        var s = d.createElement('script');
+        s.text = ';';
+        (d.head || d.documentElement).appendChild(s);
+        s.parentNode.removeChild(s);
+      } catch (e) {}
+      busy--;
+    };
+    w.__eslRTgo = function () { schedule(30); };
+    var CSD = w.CSSStyleDeclaration && w.CSSStyleDeclaration.prototype;
+    if (CSD && CSD.setProperty) {
+      var oSet = CSD.setProperty, oGet = CSD.getPropertyValue, oRem = CSD.removeProperty;
+      CSD.setProperty = function (n, v) {
+        if (!isVar(n)) return oSet.apply(this, arguments);
+        (this.__eslv || (this.__eslv = {}))[n] = trim(v == null ? '' : v);
+        lastSig = '';
+        if (decls.indexOf(this) < 0) decls.push(this);
+        if (R.length) schedule(50);
+      };
+      CSD.getPropertyValue = function (n) {
+        if (!isVar(n)) return oGet.apply(this, arguments);
+        return this.__eslv && this.__eslv.hasOwnProperty(n) ? this.__eslv[n] : '';
+      };
+      CSD.removeProperty = function (n) {
+        if (!isVar(n)) return oRem.apply(this, arguments);
+        var old = this.__eslv && this.__eslv[n];
+        if (this.__eslv) delete this.__eslv[n];
+        lastSig = '';
+        if (R.length) schedule(50);
+        return old || '';
+      };
+    }
+    var later = 0;
+    var onInsert = function () {
+      if (later || busy) return;   // our own <script>/<style> inserts don't count
+      later = setTimeout(function () { later = 0; flush(); if (R.length || (w.__eslRTq && w.__eslRTq.length)) schedule(0, true); }, 400);
+    };
+    d.addEventListener('DOMContentLoaded', function () { flush(); schedule(0); }, false);
+    w.addEventListener('load', function () { loaded = true; flush(); schedule(0); }, false);
+    d.addEventListener('DOMNodeInserted', onInsert, false);
+  })();
+
   // flex-wrap. The 2009 -webkit-box can't wrap, so a wrapping row of tiles becomes
   // one endless line and the browser zooms the whole page out to fit it. csslower
   // marks every rule that asks for wrapping with -webkit-box-lines:multiple, which

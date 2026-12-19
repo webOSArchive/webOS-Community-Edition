@@ -706,6 +706,162 @@ fn scoped_copies<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, src_len: usi
     copies
 }
 
+/// Layer 3: custom properties set at run time (a `style="--x:…"` attribute, React's
+/// `style.setProperty('--x', …)`) can't be resolved here. The declarations that use a
+/// name with no static value, the sheet's scoped definitions and the global values
+/// they reference go out as a JSON table after RT_MARK; the shim hands it to the
+/// page, and dom.js resolves and applies them against the live DOM.
+/// {"r":[[selector,media,important,property,value]],"d":[[selector,media,name,value]],"g":{name:value}}
+const RT_MARK: &str = "\n/*@@eslrt@@*/\n";
+const RT_MAX_R: usize = 96 * 1024;
+const RT_MAX_D: usize = 48 * 1024;
+
+fn json_str(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' | '\t' => out.push(' '),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {}
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// "name:value" for a declaration, split
+fn decl_parts(p: &Property, imp: bool) -> Option<(String, String)> {
+    let t = prop_css(p, imp);
+    let i = t.find(':')?;
+    Some((t[..i].trim().to_string(), t[i + 1..].trim().to_string()))
+}
+
+fn tl_text(name: &str, tl: &TokenList) -> String {
+    let p = Property::Custom(lightningcss::properties::custom::CustomProperty {
+        name: lightningcss::properties::custom::CustomPropertyName::from(lightningcss::values::string::CowArcStr::from(name.to_string())),
+        value: tl.clone(),
+    });
+    decl_parts(&p, false).map(|x| x.1).unwrap_or_default()
+}
+
+/// A media query as WebKit 534 (and the page's matchMedia) reads it: ranges, calc()
+/// and rem lowered the way the sheet's own are.
+fn legacy_media(q: &str) -> String {
+    thread_local! { static MEMO: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new()); }
+    if q.is_empty() { return String::new(); }
+    if let Some(v) = MEMO.with(|m| m.borrow().get(q).cloned()) { return v; }
+    let css = format!("@media {}{{a{{color:red}}}}", q);
+    let low = (|| -> Option<String> {
+        let mut ss = StyleSheet::parse(&css, popts()).ok()?;
+        ss.minify(MinifyOptions { targets: targets(), ..MinifyOptions::default() }).ok()?;
+        let t = ss.to_css(PrinterOptions { minify: true, targets: targets(), ..PrinterOptions::default() }).ok()?.code;
+        let t = text_passes(&t);
+        let a = t.find("@media")? + 6;
+        let e = t[a..].find('{')? + a;
+        Some(t[a..e].trim().to_string())
+    })().unwrap_or_else(|| q.to_string());
+    MEMO.with(|m| m.borrow_mut().insert(q.to_string(), low.clone()));
+    low
+}
+
+fn runtime_table<'i>(rules: &[CssRule<'i>], base: &Vars<'i>) -> String {
+    // static scoped definitions; a bare 0 is a placeholder, so it doesn't count
+    let mut defs: Vec<(String, String, String, String)> = Vec::new();
+    let mut fixed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    fn walk_defs<'i>(rules: &[CssRule<'i>], media: &str, defs: &mut Vec<(String, String, String, String)>,
+                     fixed: &mut std::collections::HashSet<String>) {
+        for r in rules {
+            match r {
+                CssRule::Style(sr) => {
+                    let n = sr.declarations.declarations.iter().filter(|p| dashed(p)).count();
+                    if n == 0 { continue; }
+                    let sel = match sr.selectors.to_css_string(PrinterOptions::default()) { Ok(s) => s, Err(_) => continue };
+                    if is_global_selector(&sel, n) && media.is_empty() { continue; }
+                    let sel = expand_prelude(&sel);
+                    for p in sr.declarations.declarations.iter().chain(sr.declarations.important_declarations.iter()) {
+                        if !dashed(p) { continue; }
+                        if let Some((name, v)) = decl_parts(p, false) {
+                            if v != "0" && v != "0px" { fixed.insert(name.clone()); }
+                            defs.push((sel.clone(), media.to_string(), name, v));
+                        }
+                    }
+                }
+                CssRule::Media(m) => {
+                    let q = m.query.to_css_string(PrinterOptions::default()).unwrap_or_default();
+                    let q = legacy_media(&q);
+                    let q = if media.is_empty() { q } else { format!("{} and {}", media, q) };
+                    walk_defs(&m.rules.0, &q, defs, fixed);
+                }
+                CssRule::Supports(m) => walk_defs(&m.rules.0, media, defs, fixed),
+                _ => {}
+            }
+        }
+    }
+    walk_defs(rules, "", &mut defs, &mut fixed);
+    // declarations using a name with no static value
+    let mut r = String::new();
+    let mut refs: Vec<String> = Vec::new();
+    fn walk_uses<'i>(rules: &[CssRule<'i>], media: &str, base: &Vars<'i>, fixed: &std::collections::HashSet<String>,
+                     r: &mut String, refs: &mut Vec<String>) {
+        for rule in rules {
+            match rule {
+                CssRule::Style(sr) => {
+                    let mut sel: Option<String> = None;
+                    for (imp, p) in sr.declarations.declarations.iter().map(|p| (false, p))
+                        .chain(sr.declarations.important_declarations.iter().map(|p| (true, p))) {
+                        if !uses_var(p) { continue; }
+                        let names = prop_var_names(p);
+                        if !names.iter().any(|n| !base.contains_key(n) && !fixed.contains(n)) { continue; }
+                        if r.len() > RT_MAX_R { return; }
+                        let s = sel.get_or_insert_with(|| expand_prelude(&sr.selectors.to_css_string(PrinterOptions::default()).unwrap_or_default()));
+                        let (prop, val) = match decl_parts(p, false) { Some(x) => x, None => continue };
+                        if !r.is_empty() { r.push(','); }
+                        r.push('['); json_str(s, r); r.push(','); json_str(media, r);
+                        r.push_str(if imp { ",1," } else { ",0," }); json_str(&prop, r); r.push(','); json_str(&val, r); r.push(']');
+                        refs.extend(names);
+                    }
+                }
+                CssRule::Media(m) => {
+                    let q = m.query.to_css_string(PrinterOptions::default()).unwrap_or_default();
+                    let q = legacy_media(&q);
+                    let q = if media.is_empty() { q } else { format!("{} and {}", media, q) };
+                    walk_uses(&m.rules.0, &q, base, fixed, r, refs);
+                }
+                CssRule::Supports(m) => walk_uses(&m.rules.0, media, base, fixed, r, refs),
+                _ => {}
+            }
+        }
+    }
+    walk_uses(rules, "", base, &fixed, &mut r, &mut refs);
+    if r.is_empty() && defs.is_empty() { return String::new(); }
+    let mut d = String::new();
+    for (sel, media, name, v) in &defs {
+        if d.len() > RT_MAX_D { break; }
+        if !d.is_empty() { d.push(','); }
+        d.push('['); json_str(sel, &mut d); d.push(','); json_str(media, &mut d); d.push(',');
+        json_str(name, &mut d); d.push(','); json_str(v, &mut d); d.push(']');
+        let mut i = 0;
+        while let Some(k) = v[i..].find("var(") { let a = i + k + 4; let e = v[a..].find(|c: char| c == ',' || c == ')').map(|x| a + x).unwrap_or(v.len()); refs.push(v[a..e].trim().to_string()); i = e; }
+    }
+    // globals referenced, transitively
+    let mut g = String::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    while let Some(n) = refs.pop() {
+        if !seen.insert(n.clone()) { continue; }
+        if let Some(tl) = base.get(&n) {
+            if g.len() > RT_MAX_D { break; }
+            if !g.is_empty() { g.push(','); }
+            json_str(&n, &mut g); g.push(':'); json_str(&tl_text(&n, tl), &mut g);
+            let mut more = Vec::new(); var_names(tl, &mut more); refs.extend(more);
+        }
+    }
+    format!("{{\"r\":[{}],\"d\":[{}],\"g\":{{{}}}}}", r, d, g)
+}
+
 /// Custom properties redefined inside top-level @media blocks (Apple: a gallery
 /// tile 930px wide, 688px under max-width:1068px). Resolving only the global value
 /// gives the widest layout at every width. So:
@@ -1340,7 +1496,40 @@ fn split_decls(body: &str) -> Vec<&str> {
 /// rem and em in a media query mean the initial font size, 16px, always; WebKit 534
 /// evaluates neither there (GitHub: `(width>=63.25rem)` never matched, so its
 /// mobile-only header parts showed on the TouchPad).
-fn media_px(p: &str) -> String {
+fn media_px(p: &str) -> String { media_calc(&media_px_units(p)) }
+
+/// calc() of px values joined by + and - (GitHub: `max-width:calc(768px - .02px)`),
+/// which 534 can't evaluate in a media query: folded to one px value.
+fn media_calc(p: &str) -> String {
+    let mut out = String::with_capacity(p.len());
+    let mut rest = p;
+    while let Some(i) = rest.find("calc(") {
+        out.push_str(&rest[..i]);
+        let body_start = i + 5;
+        let end = match rest[body_start..].find(')') { Some(e) => body_start + e, None => { out.push_str(&rest[i..]); return out; } };
+        let body = &rest[body_start..end];
+        let mut total = 0f64; let mut sign = 1f64; let mut ok = !body.contains('(');
+        for tok in body.split_whitespace() {
+            match tok {
+                "+" => sign = 1.0,
+                "-" => sign = -1.0,
+                t => match t.strip_suffix("px").and_then(|n| n.parse::<f64>().ok()) {
+                    Some(v) => { total += sign * v; sign = 1.0; }
+                    None => { ok = false; break; }
+                },
+            }
+        }
+        if ok {
+            let t = if (total - total.round()).abs() < 1e-6 { format!("{}", total.round() as i64) } else { format!("{:.2}", total).trim_end_matches('0').trim_end_matches('.').to_string() };
+            out.push_str(&t); out.push_str("px");
+        } else { out.push_str(&rest[i..=end]); }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn media_px_units(p: &str) -> String {
     let b = p.as_bytes();
     let mut out = String::with_capacity(p.len());
     let mut i = 0;
@@ -1393,7 +1582,7 @@ fn text_passes(css: &str) -> String {
                     let holds_rules = p.starts_with("@media") || p.starts_with("@supports") || p.starts_with("@document")
                         || p.starts_with("@-moz-document") || p.starts_with("@keyframes") || p.starts_with("@-webkit-keyframes")
                         || p.starts_with("@layer") || p.starts_with("@container");
-                    if p.starts_with("@media") && (p.contains("rem") || p.contains("em)")) {
+                    if p.starts_with("@media") && (p.contains("rem") || p.contains("em)") || p.contains("calc(")) {
                         out.push_str(&media_px(prelude));
                     } else { out.push_str(prelude); }
                     out.push('{'); stack.push(holds_rules);
@@ -1510,6 +1699,7 @@ fn run(input: &str) -> Result<String, String> {
     };
     let icopies = match &island { Some((isel, iv)) => island_copies(&mut ss.rules.0, &vars, iv, isel), None => 0 };
     let scopies = if std::env::var_os("ESL_NOSCOPED").is_some() { 0 } else { scoped_copies(&mut ss.rules.0, &vars, src.len()) };
+    let rt = if std::env::var_os("ESL_NORT").is_some() { String::new() } else { runtime_table(&ss.rules.0, &vars) };
     let mcopies = media_vars(&mut ss.rules.0, &vars);
     let mut vp = VarPass { vars: Scope { top: None, base: &vars }, resolved: 0, dropped: 0 };
     ss.visit(&mut vp).map_err(|_| "visit".to_string())?;
@@ -1524,6 +1714,7 @@ fn run(input: &str) -> Result<String, String> {
     let mut out = text_passes(&stage2);
     if out.is_empty() { out.push_str("/**/"); }   // empty output reads as a failure to the shim
     if !mine.is_empty() { out.push_str(VARS_MARK); out.push_str(&mine); }
+    if !rt.is_empty() && rt.contains("[[") { out.push_str(RT_MARK); out.push_str(&rt); }
     if std::env::var_os("ESL_VERBOSE").is_some() {
         eprintln!("vars: {} known, {} resolved, {} dropped, {} media copies, {} island copies, {} scoped copies; {} -> {} bytes", vars.len(), vp.resolved, vp.dropped, mcopies, icopies, scopies, src.len(), out.len());
     }
