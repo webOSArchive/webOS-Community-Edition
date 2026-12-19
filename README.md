@@ -12,15 +12,13 @@ You can also download 3.2.0 as a Doctor for a full system flash. See Releases fo
 
 ### Web Browser Improvements
 - Modern websites work better. The browser now rewrites modern JavaScript and CSS on the fly into a form its 2011 engine understands, fills in missing web features, and presents a more modern signature to servers.
-- Use the "Modern Polyfills" switch in Browser preferences to turn this on or off (below Enable JavaScript).
+- Use the "Modern Polyfills" switch in Browser preferences to turn this on or off.
 
 ### Sound
 - The long-lived audio issue on the TouchPad is fixed! Thanks to community members, grainy or crackly audio is resolved permanently. Root cause was the audio chip's clock not re-locking after playback stopped or the device woke. This is the first kernel ever delivered by an OTA update.
 
 ### Games
-- Bluetooth gamepad support 1.3.0 is built in: DualShock 4 v2, the d-pad and analog sticks, and clean disconnects and reconnects.
-- Games now get controller access in a safer way. Game ports that add their own controller setup leave the new one alone.
-- Note: Games that use a Bluetooth controller may need to be re-installed.
+- Bluetooth gamepad support 1.3.0 is built in: DualShock 4 v2, the d-pad and analog sticks, and clean disconnects and reconnect. Implements a safer method for controller access from games (games that use a Bluetooth controller may need to be re-installed.)
 
 ### Mail and certificates
 - Certificates installed with Certificate Manager work again. Since 3.2.0, mail accounts on servers with a self-signed or private-CA certificate couldn't connect.
