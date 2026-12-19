@@ -161,7 +161,7 @@ a later list.
 
 ### 3.1 Viewport: obey the page's hints
 
-**What happens today (read from source, 2026-12-19; not yet traced on a device).**
+**What happens today (read from source, 2026-12-19).**
 The path is WebKit → BrowserServer → BrowserAdapter → the app:
 
 1. WebKit parses `<meta name="viewport">` and calls `BrowserPage::viewportTagParsed`
@@ -182,39 +182,67 @@ off-screen menu) is zoomed out until the whole overflow fits. That matches the
 apple.com, homedepot.com and GitHub symptoms. Desktop pages without a viewport tag are
 correct to fit-to-width and must keep doing so.
 
-A second suspect: on a new page the adapter deletes its stored viewport when the first
-`(0,0)` contents size arrives. If `MetaViewportSet` can arrive before that, the page's
-hints are thrown away. The device trace settles it.
+**Trace, 2026-12-19** (device d3a223af, 600207; strace on BrowserServer's writes to
+the adapter, decoded as YAP messages; no device changes):
 
-**The rule to implement**, as current mobile browsers do:
-- the page declared `initial-scale` or `width=device-width`: zoom = initial-scale
-  × window width / layout width (1.0 for the common case), and the minimum zoom is
-  that, not "fit the overflow". Horizontal overflow is scrolled or clipped, never
-  zoomed away;
-- `minimum-scale`/`maximum-scale`/`user-scalable=no` keep working as now;
-- no viewport tag: unchanged, fit to width.
+| Site | Viewport tag | `MetaViewportSet` (initial, min, max, w, h) | Contents width | Result |
+|---|---|---|---|---|
+| github.com/webOSArchive | `width=device-width` | 0.25, 0.25, 2.0, 1024, 2744 | 1024, then **2168** | zoomed out to 0.47 |
+| apple.com | `initial-scale=1` | **1.0**, 0.25, 2.0, 1024, 686 | 1024, then **4067** | zoomed out to 0.25 |
+| news.ycombinator.com | yes | not captured (BrowserServer restarted) | | looks right |
+| info.cern.ch | none | | | looks right |
 
-**Where to fix it, in order of preference:**
+`MetaViewportSet` always came before the first contents size, and no `(0,0)` size was
+sent, so the "hints thrown away on a new page" suspect is ruled out for these sites.
+0.25 is BrowserServer's "no initial scale given".
+
+**GitHub is a CSS bug, not a viewport bug.** A copy of the page served from the
+workstation, with a script that reported every element extending past 1024 px,
+showed that the Pinned list `ol.d-flex.flex-wrap` is a horizontal `-webkit-box`, so its
+six 360 px tiles sit in one row (6 × 360 = 2160 ≈ 2168). csslower's flex-wrap pass
+only fires when `flex-wrap: wrap` is in the **same rule** as `display: flex`.
+Primer (like Bootstrap and Tailwind) puts them in separate utility classes (`.d-flex`,
+`.flex-wrap`), so the pass never sees the pair. The header also overflows a little
+(sign-in buttons at x ≈ 1470–1560): a horizontal box whose items don't shrink.
+A current mobile browser would also shrink GitHub to fit if it overflowed (no
+`initial-scale`), so the fix is to stop the overflow.
+
+**Fix A (csslower): flex-wrap across rules.** When a rule sets `flex-wrap: wrap` on
+its own, emit for that selector what makes the 2009 model behave: the container
+leaves `-webkit-box` (`display: block`, keeping `!important` if the source had it),
+its direct children float left, and a clearfix contains them. Two 360 px tiles then
+sit per 720 px row, as intended. Same for `flex-flow: … wrap`. Check that a child
+which is itself `d-flex` keeps its own box layout while floated.
+
+**Fix B (viewport): honour a declared initial scale.** Apple declares
+`initial-scale=1` and still opens at 0.25 because the adapter fits the 4067 px
+overflow. Current browsers open such a page at the declared scale and let the user
+zoom out to see the overflow. New rule: with a declared initial scale, the first zoom
+is that scale (× window width / layout width); without one, fit to contents as now.
+Zooming out to fit stays possible either way. Apple's 4067 px is probably also its own
+CSS overflow (`overflow: clip` and similar, which WebKit 534 drops, are suspects) and
+needs the same measuring pass.
+
+**Where to put fix B, in order of preference:**
 1. **In BrowserServer, through the es-lower shim** (already loaded there, under the
    Modern Polyfills switch). The stock BrowserServer exports
    `BrowserPage::viewportTagParsed` and `BrowserServerBase::msgContentsSizeChanged`
    with symbols. Calls inside the executable don't go through the PLT, so these need
    the load-time patch the shim already uses for CSSParser, not plain interposition.
-   When the page declared a viewport, report a contents width no wider than the layout
-   width, so the adapter's own fit comes out at the page's scale. Cost: overflowing
-   content is clipped rather than scrollable sideways. Ships with es-lower, needs no
-   new binaries.
+   When the page declared an initial scale, report the layout width as the first
+   contents size, so the adapter's own fit comes out at the page's scale; later sizes
+   pass through. Ships with es-lower, needs no new binaries. Whether the user can then
+   still zoom out to the full overflow needs checking.
 2. **Rebuild BrowserAdapter.so from source** with the rule above. The correct fix
    (sideways scroll keeps working), but a new binary inside every app that uses a web
    view. Needs the isis build deps (AdapterBase, npapi headers, Piranha, pbnjson) and
    a check that its YAP message set matches the 3.0.5 BrowserServer.
 3. Binary-patch the stripped stock BrowserAdapter.so: only if 2 won't build.
 
-**Steps:** (a) trace on test device C, with permission: BrowserServer debug output
-and the adapter's messages for 6 sites (apple.com, homedepot.com, github.com, a
-`width=device-width` blog, a desktop page with no tag, a `user-scalable=no` web app).
-Log every `MetaViewportSet` and contents size in order. (b) Prototype fix 1 and
-compare the 16-site A/B. (c) Decide between 1 and 2 on the results.
+**Next steps:** (1) fix A in csslower, then GitHub's org and repo pages on the device;
+(2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
+prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were
+throwaway; rebuild them as `tools/` scripts when this work starts.
 
 ### 3.2 More modern syntax
 
