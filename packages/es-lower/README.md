@@ -143,6 +143,12 @@ handler, with no binary patching. `eval`/`new Function` are not seen (they don't
 through the API), which is what feature detection wants. `type="module"` scripts never
 reach the compiler at all: old WebKit skips them, so a site's `nomodule` fallback runs.
 
+A page with no classic script (GitHub: every script is a module) would never compile
+anything, so the shim also hooks `FrameLoader::dispatchDidClearWindowObjectInWorld`
+(local symbol, patched at load like the CSS parser) and compiles an empty script in
+each main-frame document's main world. That loads polyfill.js before any page script,
+on every page, and dom.js's layout passes with it.
+
 `LD_PRELOAD` is set only in `/etc/event.d/browserserver`, so WebAppMgr and the webOS
 apps, which share `libv8.so`, never load the shim.
 
@@ -183,7 +189,7 @@ runs `csslower` (cached by SHA-256 of input and helper), and hands the parser a 
 | math | `calc()`/`min()`/`max()`/`clamp()` and `vw`/`vh` folded to px at 1024×768, 1rem = 16px; `width:min(P%,X)` → `width:P%;max-width:X` | none of these exist in WebKit 534 |
 | `aspect-ratio` | `height:0;padding-bottom:N%` (or a px height when the width is px); never on img/video/iframe | image cards collapse to zero height without it |
 | `:is()`/`:where()` | expanded to selector lists; `:not(a,b)` → `:not(a):not(b)` | Lightning CSS's nesting output is full of `:is()` |
-| flex-wrap | `-webkit-box` taken back out of wrapping containers; every rule asking for wrap also gets `-webkit-box-lines:multiple` as a marker, which `dom.js` turns into floats at run time | the 2009 model can't wrap: a wrapping row became one endless line. Utility CSS (Primer, Bootstrap, Tailwind) puts `display:flex` and `flex-wrap:wrap` in separate rules, so only the cascade knows which elements wrap (GitHub's Pinned tiles: page 2168 px wide → 1558) |
+| flex-wrap | `-webkit-box` taken back out of wrapping containers; every rule asking for wrap also gets `-webkit-box-lines:multiple` as a marker, which `dom.js` turns into floats at run time | the 2009 model can't wrap: a wrapping row became one endless line. Utility CSS (Primer, Bootstrap, Tailwind) puts `display:flex` and `flex-wrap:wrap` in separate rules, so only the cascade knows which elements wrap (GitHub's Pinned tiles and header: page 2168 px wide → 1024) |
 | dedupe | identical adjacent rules dropped | Lightning CSS writes `:-webkit-any()` and `:is()` twins that expand to the same thing |
 
 `tools/sites.sh <nduid> cssoff …` A/Bs stylesheets alone. Custom properties travel

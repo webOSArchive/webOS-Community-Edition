@@ -264,8 +264,27 @@ needs the same measuring pass.
   shim on d3a223af, the es-lower test page passed every check again (the d3 check
   needs a `d3.min.js` the repo doesn't carry). Device restored to as-shipped after.
 
-**Next steps:** (1) ~~fix A~~ done; the run-everywhere hook above, then GitHub's live
-org and repo pages; (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
+**Status, 2026-12-19 (evening): the run-everywhere hook works; GitHub's org page fits.**
+- The shim hooks `FrameLoader::dispatchDidClearWindowObjectInWorld` (0x3391e8). After
+  the original, for the main world of the main frame (`FrameLoader::isLoadingMainFrame`,
+  0x338d34), it runs `";"` through `ScriptController::executeScript` (0x71e3e8) on
+  `Frame+0x304`; that compile goes through the Script::Compile hook, which loads
+  polyfill.js in the page's context. Iframes are left out: the pass costs 0.85-1.5 s
+  on the TouchPad, and ads are script-less iframes. The bake checks the new offsets.
+- polyfill.js can now run before `<html>` exists: the custom-elements polyfill threw
+  on `document.documentElement`, and now waits for it.
+- dom.js gained two passes. Line breaking: floats snagged short tiles under tall ones,
+  so each line's first child gets `clear:left`. Flex-shrink: a horizontal box whose
+  children overflow it gets its widest rigid child flexed (GitHub's header: the
+  width:100% search slot pushed "Sign up" off the page). Flexing every child instead
+  squeezed nav links until they overlapped.
+- Live https://github.com/webOSArchive/: contents 2168 → **1024**; Pinned is a
+  clean 2×3 grid; the header fits. HN, Wikipedia (mobile), NPR unchanged. apple.com is
+  staggered, but identical with the pre-flex-wrap polyfill (not caused by this; still the
+  measuring-pass item). No crash reports. Left installed on d3a223af for the user.
+
+**Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
+pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were
 throwaway; rebuild them as `tools/` scripts when this work starts.
 

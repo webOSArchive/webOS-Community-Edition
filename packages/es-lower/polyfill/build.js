@@ -13,7 +13,14 @@ const modules = JSON.parse(fs.readFileSync(path.join(__dirname, 'core-js-modules
   // its error is rethrown asynchronously so the shim's log records it with a stack.
   const part = (name, code) => 'try{\n' + code + '\n}catch(e){(function(e){setTimeout(function(){throw new Error("eslower polyfill part ' + name + ': "+e+" "+(e&&e.stack||""))},0)})(e)}';
   const src = [part('core-js', cj), part('fetch', fetch), part('fixes', fixes), part('dom', dom),
-               part('custom-elements', 'if(!window.customElements){' + ce + '}')].join('\n;');
+               part('custom-elements', 'if(!window.customElements){(function(){' +
+                 // The shim may run this at page start, before <html> exists, and the
+                 // polyfill reads document.documentElement as it installs: wait for it.
+                 'var go=function(){' + ce + '};' +
+                 'if(document.documentElement)go();else{var h=function(){if(!document.documentElement)return;' +
+                 'document.removeEventListener("DOMNodeInserted",h,true);document.removeEventListener("readystatechange",h,true);go();};' +
+                 'document.addEventListener("DOMNodeInserted",h,true);document.addEventListener("readystatechange",h,true);}' +
+                 '})()}')].join('\n;');
   // Once per global, whatever the shim's flag says: core-js re-run over itself throws
   // "Cannot redefine property" (seen on BBC and The Verge).
   const guarded = '(function(){if(this.__eslPolyDone)return;this.__eslPolyDone=1;\n' + src + '\n}).call(this);';

@@ -35,7 +35,8 @@ when the browser lacks it.
 | `matches`, `closest`, `toggleAttribute` | dom.js | |
 | `remove`, `before`, `after`, `replaceWith`, `append`, `prepend`, `replaceChildren` | dom.js | |
 | `requestAnimationFrame` | dom.js | timer-based |
-| flex-wrap layout | dom.js | a horizontal `-webkit-box` whose cascade ends with csslower's `-webkit-box-lines:multiple` marker becomes a block with floated children (wraps; no grow, shrink or justify). Scans at DOMContentLoaded and load, on DOM inserts for 15 s after load, and again after a resize |
+| flex-wrap layout | dom.js | a horizontal `-webkit-box` whose cascade ends with csslower's `-webkit-box-lines:multiple` marker becomes a block with floated children, broken into lines the way flex-wrap does (each line's first child gets `clear:left`, so short tiles don't snag under tall ones; no grow, shrink or justify). Scans at DOMContentLoaded and load, on DOM inserts for 15 s after load, and again after a resize |
+| flex-shrink | dom.js | same scans: a horizontal `-webkit-box` (overflow visible) whose children run past its right edge gets its widest rigid child flexed (`-webkit-box-flex:0.0001`), so the 2009 box shrinks it as a modern row would; up to 3 rounds (GitHub's header: width:100% search slot pushed Sign up off the page) |
 | `performance.now`, `timing`, `getEntriesByType`, `mark`/`measure` stubs | dom.js | timing values are approximate |
 | `document.currentScript` | dom.js | the last script element |
 | `crypto.randomUUID` | dom.js | only if a real `crypto.getRandomValues` exists (it doesn't on this WebKit, so nothing is added) |

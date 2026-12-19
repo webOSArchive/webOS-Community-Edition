@@ -665,6 +665,51 @@ static void hook_user_agent(WTFString* ret, void* client, const void* kurl) {
     ret->impl = ns.impl;
 }
 
+// Every page gets the polyfills, scripts or not. The polyfills ride on the
+// Script::Compile hook above, so a page whose scripts are all type="module" (GitHub,
+// since WebKit 534 skips those) or that has none never got them, nor dom.js's layout
+// passes (flex-wrap). WebKit calls FrameLoader::dispatchDidClearWindowObjectInWorld
+// for each new document's window (and again when V8 creates its context); after it,
+// for the main world, the shim runs an empty script through
+// ScriptController::executeScript. That compiles through Script::Compile in the
+// page's own context, so ensure_polyfills() runs there, once per document, before
+// any of the page's scripts. Main frame only: the pass costs ~0.9 s on the TouchPad,
+// and pages carry many script-less iframes (ads); an iframe still gets the polyfills
+// when a script of its own compiles, as before. Respects JavaScript being off
+// (executeScript checks canExecuteScripts) and the Modern Polyfills switch.
+typedef void (*DidClearFn)(void* loader, void* world);
+typedef void* (*WorldFn)();
+typedef bool (*IsMainFn)(void* loader);
+typedef void (*ExecScriptFn)(unsigned* ret, void* controller, const WTFString* src, bool gesture, int xss);
+static const unsigned OFF_DIDCLEAR = 0x3391e8, OFF_MAINWORLD = 0x5734a8, OFF_EXECSCRIPT = 0x71e3e8,
+                      OFF_ISMAINFRAME = 0x338d34,   // FrameLoader::isLoadingMainFrame() const
+                      FRAME_SCRIPT = 0x304;   // Frame::m_script (FrameLoader reads it at +772)
+static DidClearFn orig_did_clear;
+static WorldFn main_world;
+static ExecScriptFn exec_script;
+static IsMainFn is_main_frame;
+static int clear_depth;
+
+static void hook_did_clear(void* loader, void* world) {
+    orig_did_clear(loader, world);
+    if (clear_depth || !main_world || !exec_script || !is_main_frame || world != main_world()
+        || !is_main_frame(loader) || switched_off()) return;
+    void* frame = loader ? *(void**)loader : 0;         // FrameLoader: Frame* m_frame first
+    if (!frame) return;
+    clear_depth++;
+    WTFString src = { 0 };
+    wtf_from_utf8(&src, ";", 1);
+    if (src.impl) {
+        unsigned ret[2] = { 0, 0 };                     // ScriptValue: vtable, V8 handle
+        long long t0 = debug_on ? now_ms() : 0;
+        exec_script(ret, (char*)frame + FRAME_SCRIPT, &src, false, 0);
+        if (ret[0]) ((void (*)(unsigned*))(*(void***)ret)[0])(ret);   // ~ScriptValue()
+        wtf_deref(src.impl);
+        if (debug_on) logf("page start: polyfill pass %ldms", (long)(now_ms() - t0));
+    }
+    clear_depth--;
+}
+
 // patch fn's first two words to jump to hook; the trampoline runs the two displaced
 // (position-independent) instructions and goes on at fn+8
 static void* patch_entry(unsigned* fn, void* hook, unsigned w0, unsigned w1, const char* what) {
@@ -729,6 +774,15 @@ static void install_css_hook() {
     // push {r4-sl,fp,lr}; sub sp, sp, #148
     orig_user_agent = (UserAgentFn)patch_entry((unsigned*)(base + OFF_USERAGENT), (void*)hook_user_agent,
                                                0xe92d4ff0, 0xe24dd094, "facebook user agent");
+    // push {r4, r5, r6, lr}; mov r4, r0
+    main_world = (WorldFn)(base + OFF_MAINWORLD);
+    exec_script = (ExecScriptFn)(base + OFF_EXECSCRIPT);
+    is_main_frame = (IsMainFn)(base + OFF_ISMAINFRAME);
+    if (((unsigned*)exec_script)[0] == 0xe3530000 && ((unsigned*)exec_script)[1] == 0xe92d4ff0
+        && ((unsigned*)is_main_frame)[2] == 0xe3500000)        // cmp r0, #0
+        orig_did_clear = (DidClearFn)patch_entry((unsigned*)(base + OFF_DIDCLEAR), (void*)hook_did_clear,
+                                                 0xe92d4070, 0xe1a04000, "page-start polyfills");
+    else logf("page-start polyfills: executeScript not the expected build, not hooking");
 }
 
 __attribute__((constructor)) static void esl_ctor() {

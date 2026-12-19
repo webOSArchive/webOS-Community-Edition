@@ -375,7 +375,9 @@
         '.__eslw.__eslw.__eslw{display:block!important}' +
         '.__eslw.__eslw.__eslwi{display:inline-block!important}' +
         '.__eslw.__eslw.__eslw>*{float:left}' +
-        '.__eslw.__eslw.__eslw:after{content:"";display:table;clear:both}'));
+        '.__eslw.__eslw.__eslw:after{content:"";display:table;clear:both}' +
+        '.__eslw.__eslw.__eslw>.__eslwc{clear:left}' +
+        '.__esls.__esls.__esls{-webkit-box-flex:0.0001!important}'));
       h.appendChild(s);
       styled = 1;
     };
@@ -393,17 +395,90 @@
         if (cs.getPropertyValue('-webkit-box-orient') === 'vertical') continue;   // a column doesn't widen the page
         hits.push([el, disp === '-webkit-inline-box']);
       }
-      if (!hits.length) return;
-      style();
-      for (var j = 0; j < hits.length; j++)
-        hits[j][0].className += ' ' + CLS + (hits[j][1] ? ' __eslwi' : '');
+      if (hits.length) {
+        style();
+        for (var j = 0; j < hits.length; j++)
+          hits[j][0].className += ' ' + CLS + (hits[j][1] ? ' __eslwi' : '');
+      }
+      shrink();
+      var marked = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [];
+      for (var r = 0; r < marked.length; r++) rows(marked[r]);
+    };
+    // Floats alone snag: a short tile catches under a taller one on the line above,
+    // leaving ragged columns. Break the lines the way flex-wrap does instead: fill a
+    // line with the children's margin boxes, and the first child of each next line
+    // gets clear:left, so a line starts below the tallest tile of the one before.
+    var px = function (cs, n) { return parseFloat(cs.getPropertyValue(n)) || 0; };
+    var rows = function (box) {
+      var kids = [], k;
+      for (k = box.firstChild; k; k = k.nextSibling)
+        if (k.nodeType === 1) {
+          if (/(^|\s)__eslwc(\s|$)/.test(k.className || '')) k.className = k.className.replace(/(^|\s)__eslwc(?=\s|$)/g, '');
+          kids.push(k);
+        }
+      var bc = w.getComputedStyle(box, null);
+      if (!bc) return;
+      var avail = box.clientWidth - px(bc, 'padding-left') - px(bc, 'padding-right'), x = 0;
+      for (var i = 0; i < kids.length; i++) {
+        var kc = w.getComputedStyle(kids[i], null);
+        if (!kc || kc.getPropertyValue('display') === 'none') continue;
+        var pos = kc.getPropertyValue('position');
+        if (pos === 'absolute' || pos === 'fixed') continue;
+        var wd = kids[i].getBoundingClientRect().width + px(kc, 'margin-left') + px(kc, 'margin-right');
+        if (x > 0 && x + wd > avail + 0.5) { kids[i].className += ' __eslwc'; x = 0; }
+        x += wd;
+      }
+    };
+    // flex-shrink. A modern flex item shrinks by default (flex-shrink:1); the 2009
+    // box only shrinks children that are flexible (-webkit-box-flex > 0), so a row
+    // holding a width:100% item next to others overflows (GitHub's header). For a
+    // horizontal box whose in-flow children run past its right edge, and that isn't
+    // a scroller (overflow other than visible: carousels overflow on purpose), its
+    // widest rigid child gets a tiny flex, which lets the old box shrink it toward its
+    // min-content width. A few rounds: a row may need more than one child to give way,
+    // and inner rows change once their parent narrows.
+    var shrink = function () {
+      for (var round = 0; round < 3; round++) {
+        var boxes = d.body.getElementsByTagName('*'), todo = [];
+        for (var i = 0; i < boxes.length; i++) {
+          var b = boxes[i], c = w.getComputedStyle(b, null);
+          if (!c || c.getPropertyValue('display') !== '-webkit-box') continue;
+          if (c.getPropertyValue('-webkit-box-orient') === 'vertical') continue;
+          if (c.getPropertyValue('overflow-x') !== 'visible') continue;
+          var right = b.getBoundingClientRect().right, widest = null, ww = 0, over = false;
+          for (var k = b.firstChild; k; k = k.nextSibling) {
+            if (k.nodeType !== 1) continue;
+            var kc = w.getComputedStyle(k, null);
+            if (!kc || kc.getPropertyValue('display') === 'none') continue;
+            var pos = kc.getPropertyValue('position');
+            if (pos === 'absolute' || pos === 'fixed') continue;
+            var kr = k.getBoundingClientRect();
+            if (kr.right > right + 1) over = true;
+            if (parseFloat(kc.getPropertyValue('-webkit-box-flex')) === 0 && kr.width > ww
+                && !/(^|\s)__esls(\s|$)/.test(k.className || '')) { widest = k; ww = kr.width; }
+          }
+          // only the widest: the old box would squeeze every flexible child, even
+          // below its text (nav links overlapping); a modern row gives way mostly at
+          // the big width:100% item, and the next round takes the next one if needed
+          if (over && widest) todo.push(widest);
+        }
+        if (!todo.length) return;
+        style();
+        for (var t = 0; t < todo.length; t++) todo[t].className += ' __esls';
+      }
     };
     var later = function (ms) { if (!timer) timer = setTimeout(scan, ms); };
     var reset = function () {
-      var m = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [], list = [];
-      for (var i = 0; i < m.length; i++) list.push(m[i]);
+      var list = [];
+      if (d.getElementsByClassName) {
+        var m = d.getElementsByClassName(CLS), m2 = d.getElementsByClassName('__esls'),
+            m3 = d.getElementsByClassName('__eslwc');
+        for (var i = 0; i < m.length; i++) list.push(m[i]);
+        for (i = 0; i < m2.length; i++) list.push(m2[i]);
+        for (i = 0; i < m3.length; i++) list.push(m3[i]);
+      }
       for (var k = 0; k < list.length; k++)
-        list[k].className = list[k].className.replace(/(^|\s)__eslwi?(?=\s|$)/g, '');
+        list[k].className = list[k].className.replace(/(^|\s)__esl(wi?|wc|s)(?=\s|$)/g, '');
       later(200);
     };
     // content added later (React, lazy sections): rescan once the DOM settles. A
