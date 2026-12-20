@@ -434,3 +434,22 @@ Each new native hook gets a bake-time prologue check, like the existing ones.
 3. Browser: the viewport trace and the module-loader prototype first.
 4. Bake (everything finished, per the bake rule), fresh flash, `ce-test-full`, OTA from
    600207 and 600208, soak, then AT&T once Wi-Fi passes.
+
+## Pre-bake checklist
+
+Finished on main but not baked yet. Go through this with the user before the 3.4.0
+bake (the bake rule: everything finished goes in; anything not wired is wired or
+asked about first). Tick each one off once the bake output is checked for it.
+
+- [ ] **Address-bar suggestions ranked** (0fb7857): bake.py patches
+  com.palm.app.browser `source/URLSearch.js`. Check the baked file has
+  `rankResults`; the OTA payload carries it as a changed rootfs file.
+- [ ] **es-lower shim, 32-bit clock fix** (346d80b): polyfills stopped loading while
+  the millisecond clock was negative (3.3.0 field bug).
+- [ ] **es-lower run-everywhere hook + viewport fix B** (shim): BrowserServer offsets
+  `msgLoadStarted`, `msgMetaViewportSet`, `msgContentsSizeChanged` need a bake-time
+  BrowserServer md5/prologue check (the bake checks libWebKitLuna only).
+- [ ] **es-lower csslower + polyfill** (through 6e75999): CSS variables layers 2-3,
+  flex-basis rows, inset-shadow fix, complex-definer scoped copies. Rebuild the armv7
+  csslower and polyfill.js from main; the shim's debug-only hooks stay off without the
+  debug file.
