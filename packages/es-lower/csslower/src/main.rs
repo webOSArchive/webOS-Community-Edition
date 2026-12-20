@@ -675,13 +675,31 @@ fn scoped_copies<'i>(rules: &mut Vec<CssRule<'i>>, base: &Vars<'i>, src_len: usi
                                 let mut sels = Vec::new();
                                 for dpart in split_top(&df.sel) {
                                     let dp = dpart.trim();
+                                    // a complex definer (`.scrim #nav`) is matched by its last
+                                    // compound, and its ancestors go in front: `#nav` used with
+                                    // `.scrim #nav{--bg:…}` is `.scrim #nav`, not `.scrim #nav #nav`
+                                    // (apple.com's nav had no background and the page showed through)
+                                    let st = last_compound_start(dp);
+                                    let (pre, last) = if st > 0 && single_compound(&dp[st..]) && !dp[st..].is_empty() {
+                                        (dp[..st].to_string(), &dp[st..])
+                                    } else { (String::new(), dp) };
+                                    let pre = if pre.trim().is_empty() { String::new() }
+                                              else if pre.ends_with(' ') { pre } else { format!("{} ", pre) };
                                     for x in &parts {
+                                        if !single_compound(last) {
+                                            sels.push(format!("{} {}", dp, x));
+                                            continue;
+                                        }
+                                        // the rule's selector already is the definer's (or ends in it)
+                                        if !pre.is_empty() && (x.as_str() == dp || x.ends_with(&format!(" {}", dp)) || x.ends_with(&format!(">{}", dp))) {
+                                            sels.push(x.clone()); continue;
+                                        }
                                         // `.card .t` already sits in .card: the rule itself, scoped
-                                        if single_compound(dp) && has_compound(x, dp) { sels.push(x.clone()); continue; }
+                                        if has_compound(x, last) { sels.push(format!("{}{}", pre, x)); continue; }
                                         // same #id in both: the same element, so merge into that compound
-                                        if let Some(m) = merge_on_shared(x, dp) { sels.push(m); continue; }
+                                        if let Some(m) = merge_on_shared(x, last) { sels.push(format!("{}{}", pre, m)); continue; }
                                         sels.push(format!("{} {}", dp, x));
-                                        if single_compound(dp) { sels.push(on_self(x, dp)); }
+                                        sels.push(format!("{}{}", pre, on_self(x, last)));
                                     }
                                 }
                                 let rule = format!("{}{{{}}}", sels.join(","), text);

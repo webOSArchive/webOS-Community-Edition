@@ -354,6 +354,15 @@ share). Lessons from d3a223af:
   still not understood (debug-only shim hooks log `suspend/resumeActiveDOMObjects`;
   never called).
 
+**apple.com nav (2026-12-20):** the fixed global nav had no background, so the
+"iPhone" heading showed through it on scroll. Two bugs in layer 2's scoped copies,
+both with a complex definer (`.globalnav-scrim #globalnav{--globalnav-background:…}`):
+the copy for a rule on `#globalnav` came out `.globalnav-scrim #globalnav #globalnav`,
+and a rule already on `.globalnav-scrim #globalnav` got the ancestor twice. A complex
+definer is now matched by its last compound with its ancestors put in front, and a
+rule that already ends in the definer is copied as is. The nav gets Apple's own
+no-blur fallback, rgba(250,250,252,.92) (534 has no backdrop-filter).
+
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were
