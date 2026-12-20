@@ -772,6 +772,11 @@
     // a name's value where it's defined, computed once per pass (memo on the
     // defining element); a name that refers back to itself is invalid, as in CSS
     var memoStamp = 1, BUSY = {};
+    var noInset = function (v) {
+      var k = [], ls = split(v, ',');
+      for (var i = 0; i < ls.length; i++) if (!/(^|\s)inset(\s|$)/.test(trim(ls[i]))) k.push(trim(ls[i]));
+      return k.length ? k.join(',') : 'none';
+    };
     var resolveName = function (n, el, depth) {
       var f = lookup(n, el);
       if (!f) return null;
@@ -870,6 +875,8 @@
             for (var ti = 0; ti < ts.length && ti < MAX_TARGETS && rules.length < MAX_RULES; ti++) {
               var t = ts[ti], v = subst(en[4], t, 0);
               if (v === null) continue;
+              // inset layers paint an opaque copy of a rounded box (csslower's no_inset)
+              if (/box-shadow$/.test(en[3]) && /\binset\b/.test(v)) v = noInset(v);
               var id = t.__eslRid || (t.__eslRid = ++nextId);
               if (!stamp[id]) { stamp[id] = 1; mark.push(t); }
               var sel = pm ? part.slice(0, pm.index) + '[data-eslrt="' + id + '"]' + part.slice(pm.index) : part + '[data-eslrt="' + id + '"]';
@@ -955,8 +962,11 @@
       if (later || busy) return;   // our own <script>/<style> inserts don't count
       later = setTimeout(function () { later = 0; flush(); if (R.length || (w.__eslRTq && w.__eslRTq.length)) schedule(0, true); }, 400);
     };
-    d.addEventListener('DOMContentLoaded', function () { flush(); schedule(0); }, false);
-    w.addEventListener('load', function () { loaded = true; flush(); schedule(0); }, false);
+    // directly, not on a timer: GitHub's timers fire late or not at all during a load,
+    // and the layout pass after this (its listeners come later) needs the values
+    // (Primer's sidebar width is a runtime custom property)
+    d.addEventListener('DOMContentLoaded', function () { flush(); safeRun(); }, false);
+    w.addEventListener('load', function () { loaded = true; flush(); safeRun(); }, false);
     d.addEventListener('DOMNodeInserted', onInsert, false);
   })();
 
@@ -983,14 +993,16 @@
         '.__eslw.__eslw.__eslw>*{float:left}' +
         '.__eslw.__eslw.__eslw:after{content:"";display:table;clear:both}' +
         '.__eslw.__eslw.__eslw>.__eslwc{clear:left}' +
-        '.__esls.__esls.__esls{-webkit-box-flex:0.0001!important}'));
+        '.__esls.__esls.__esls{-webkit-box-flex:0.0001!important}' +
+        '.__eslr:after{content:"";display:table;clear:both}'));
       h.appendChild(s);
       styled = 1;
     };
     var scan = function () {
       timer = 0;
       if (!d.body) return;
-      var t0 = Date.now(), all = d.body.getElementsByTagName('*'), hits = [], boxes = [], cts = [];
+      var t0 = Date.now(), all = d.body.getElementsByTagName('*'), hits = [], boxes = [], cts = [], rowc = [];
+     
       for (var i = 0; i < all.length; i++) {
         var el = all[i];
         if (re.test(el.className || '')) continue;
@@ -998,6 +1010,8 @@
         if (!cs) continue;
         var disp = cs.getPropertyValue('display');
         if (el.__eslCt || (cs.getPropertyValue('-webkit-marquee-style') === 'alternate' && disp !== 'none')) cts.push([el, cs]);
+        if (disp === 'block' && el.__eslRow !== 2 && cs.getPropertyValue('-webkit-box-lines') === 'multiple'
+            && cs.getPropertyValue('-webkit-box-orient') !== 'vertical') rowc.push(el);
         if (disp !== '-webkit-box' && disp !== '-webkit-inline-box') continue;
         boxes.push(el);
         if (cs.getPropertyValue('-webkit-box-lines') !== 'multiple') continue;
@@ -1021,22 +1035,29 @@
         if (ctw[c][1]) { st.display = '-webkit-box'; st.webkitBoxFlex = '1'; st.webkitBoxAlign = ctw[c][1]; cx.__eslCt = ctw[c][1]; }
         else { st.display = ''; st.webkitBoxFlex = ''; st.webkitBoxAlign = ''; cx.__eslCt = 0; }
       }
+     
+      rows1(rowc);
       if (hits.length) {
         style();
         for (var j = 0; j < hits.length; j++)
           hits[j][0].className += ' ' + CLS + (hits[j][1] ? ' __eslwi' : '');
       }
+     
       if (w.__eslSvgRun) w.__eslSvgRun();
+     
       var t1 = Date.now();
       shrink();
+     
       var t2 = Date.now(), marked = d.getElementsByClassName ? d.getElementsByClassName(CLS) : [], ml = [];
       for (var r = 0; r < marked.length; r++) ml.push(marked[r]);
       rowsAll(ml);
+     
       var t3 = Date.now(), pb = [];
       for (var b = 0; b < boxes.length; b++) if (boxes[b].className.indexOf(CLS) < 0) pb.push(boxes[b]);
       placeAll(pb);
       var t4 = Date.now(), lt = w.__eslLayoutMs || (w.__eslLayoutMs = { runs: 0, scan: 0, shrink: 0, rows: 0, place: 0 });
       lt.runs++; lt.scan += t1 - t0; lt.shrink += t2 - t1; lt.rows += t3 - t2; lt.place += t4 - t3;
+     
     };
     // Absolutely positioned children of a flex container. With left/right (or
     // top/bottom) both auto, a modern flex container puts such a child where
@@ -1094,6 +1115,92 @@
         var prop = ax === 'x' ? 'left' : 'top';
         if (el.style[prop] !== v) el.style[prop] = v;
         if (!m[ax]) { m[ax] = 1; owned.push(el); }
+      }
+    };
+    // A wrapping row whose display:flex sat in the same rule as flex-wrap is a plain
+    // block here (csslower drops the box so it can't overflow), and its items stack.
+    // Often everything would fit on one line: Primer's page body is ContentWrapper
+    // (flex:1 1 0; width:100%) beside the sidebar, which went below the README.
+    // When the items fit by their flex-basis (csslower's marker, see flex_basis) and
+    // one of them grows, lay the line out with floats: rigid items shrink to fit, the
+    // growing ones share the room left. (Not a horizontal -webkit-box: 534 lays its
+    // flexible children out again and again, and around GitHub's nested boxes that
+    // layout never finished.)
+    var basisOf = function (kc, avail) {
+      var m = kc.getPropertyValue('-webkit-marquee-increment');
+      if (!m || m === '6px') return null;
+      var v = parseFloat(m);
+      if (isNaN(v)) return null;
+      return /%$/.test(m) ? avail * v / 100 : v;
+    };
+    var rowsOn = [];
+    var unrow = function (el) {
+      el.className = el.className.replace(/(^|\s)__eslr(?=\s|$)/g, '');
+      for (var k = el.firstChild; k; k = k.nextSibling) if (k.nodeType === 1 && k.__eslRk) {
+        k.style.cssFloat = ''; k.style.width = ''; k.style.maxWidth = ''; k.__eslRk = 0;
+      }
+    };
+    var rows1 = function (cands) {
+      var go = [], i, k;
+      // rows laid out before are measured again (a sidebar's width may have come since)
+      for (i = 0; i < cands.length; i++) if (cands[i].__eslRow === 1) { unrow(cands[i]); cands[i].__eslRow = 0; }
+      for (i = 0; i < cands.length; i++) {
+        var el = cands[i], ec = w.getComputedStyle(el, null), kids = [], grow = 0, n = 0, ord = -1, inOrder = true;
+        if (!ec || el.clientWidth < 100) continue;   // not laid out (inside display:none)
+        for (k = el.firstChild; k; k = k.nextSibling) {
+          if (k.nodeType !== 1) continue;
+          var kc = w.getComputedStyle(k, null);
+          if (!kc || kc.getPropertyValue('display') === 'none') continue;
+          var pos = kc.getPropertyValue('position');
+          if (pos === 'absolute' || pos === 'fixed') continue;
+          n++;
+          var o = parseFloat(kc.getPropertyValue('-webkit-box-ordinal-group')) || 1;
+          if (o < ord) inOrder = false;   // floats follow source order
+          ord = o;
+          var fl = parseFloat(kc.getPropertyValue('-webkit-box-flex')) || 0;
+          if (fl > 0 && basisOf(kc, 1) !== null) grow += fl; else fl = 0;
+          kids.push([k, kc, fl]);
+        }
+        if (n < 2) continue;   // children not there yet (React): try again next scan
+        el.__eslRow = 2;
+        if (n <= 8 && grow && inOrder) go.push([el, kids, ec, el.clientWidth - px(ec, 'padding-left') - px(ec, 'padding-right'), grow]);
+      }
+      if (!go.length) return;
+      style();
+      // rigid items float first, which makes them shrink to fit wherever they sit; the
+      // growing ones are left alone until their width is known (laying README-sized
+      // content out at 0px wide took minutes)
+      for (i = 0; i < go.length; i++) {
+        go[i][0].className += ' __eslr';
+        for (k = 0; k < go[i][1].length; k++) {
+          var it = go[i][1][k];
+          if (!it[2]) { it[0].__eslRk = 1; it[0].style.cssFloat = 'left'; }
+        }
+      }
+      var plan = [];
+      for (i = 0; i < go.length; i++) {
+        var avail = go[i][3], used = 0, mins = 0, g = [];
+        for (k = 0; k < go[i][1].length; k++) {
+          var t = go[i][1][k], tc = t[1], out = px(tc, 'margin-left') + px(tc, 'margin-right');
+          if (!t[2]) { used += t[0].getBoundingClientRect().width + out; continue; }
+          var edge = px(tc, 'padding-left') + px(tc, 'padding-right') + px(tc, 'border-left-width') + px(tc, 'border-right-width');
+          var bb = tc.getPropertyValue('box-sizing') === 'border-box', b = Math.max(basisOf(tc, avail), px(tc, 'min-width'));
+          used += out + (bb ? 0 : edge);
+          mins += b;
+          g.push([t[0], b, t[2], bb ? edge : 0]);
+        }
+        plan.push([go[i][0], avail - used - mins, g, go[i][4]]);
+      }
+      for (i = 0; i < plan.length; i++) {
+        var room = plan[i][1];
+        if (room < -0.5) { unrow(plan[i][0]); continue; }   // doesn't fit on one line: leave it stacked
+        for (k = 0; k < plan[i][2].length; k++) {
+          var gi = plan[i][2][k], wpx = Math.floor(gi[1] + room * gi[2] / plan[i][3]);
+          gi[0].__eslRk = 1; gi[0].style.cssFloat = 'left'; gi[0].style.maxWidth = 'none';
+          gi[0].style.width = Math.max(wpx, gi[3]) + 'px';
+        }
+        plan[i][0].__eslRow = 1;
+        if (rowsOn.indexOf(plan[i][0]) < 0) rowsOn.push(plan[i][0]);
       }
     };
     // Floats alone snag: a short tile catches under a taller one on the line above,
@@ -1167,7 +1274,14 @@
         for (var t = 0; t < todo.length; t++) todo[t].className += ' __esls';
       }
     };
-    var later = function (ms) { if (!timer) timer = setTimeout(scan, ms); };
+    var inScan = 0;
+    var scanNow = function () {
+      if (inScan) return;
+      if (timer) { clearTimeout(timer); timer = 0; }
+      inScan = 1;
+      try { scan(); } finally { inScan = 0; }
+    };
+    var later = function (ms) { if (!timer) timer = setTimeout(scanNow, ms); };
     var reset = function () {
       for (var o = 0; o < owned.length; o++) {
         var a = owned[o].__eslAbs;
@@ -1176,6 +1290,10 @@
         owned[o].__eslAbs = null;
       }
       owned = [];
+      for (var ri = 0; ri < rowsOn.length; ri++) unrow(rowsOn[ri]);
+      rowsOn = [];
+      var rs = d.body ? d.body.getElementsByTagName('*') : [];
+      for (ri = 0; ri < rs.length; ri++) if (rs[ri].__eslRow) rs[ri].__eslRow = 0;
       var list = [];
       if (d.getElementsByClassName) {
         var m = d.getElementsByClassName(CLS), m2 = d.getElementsByClassName('__esls'),
@@ -1193,9 +1311,9 @@
     // until 15 s after load.
     var inserted = function () { later(500); };
     d.addEventListener('DOMNodeInserted', inserted, false);
-    d.addEventListener('DOMContentLoaded', function () { scan(); }, false);
+    d.addEventListener('DOMContentLoaded', function () { scanNow(); }, false);
     w.addEventListener('load', function () {
-      scan();
+      scanNow();
       setTimeout(function () { d.removeEventListener('DOMNodeInserted', inserted, false); later(0); }, 15000);
     }, false);
     w.addEventListener('resize', reset, false);

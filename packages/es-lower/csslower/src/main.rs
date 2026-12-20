@@ -1444,6 +1444,20 @@ fn fix_block(sel: &str, body: &str) -> String {
         });
         if hides { format!("{};clip:rect(0,0,0,0)", body) } else { body.to_string() }
     } else { body.to_string() };
+    // an inset box-shadow on a rounded box makes WebKit 534 paint an opaque copy of the
+    // box about twice its width to the right (the shadow is drawn from a shape moved out
+    // of the clip, and here the clip doesn't hold): GitHub's file search box left a black
+    // bar over the About heading. The radius may come from another rule, so inset
+    // layers go everywhere; the outer ones stay.
+    let body = &if body.contains("inset") && body.contains("box-shadow:") {
+        split_decls(body).into_iter().map(|d| match d.trim().split_once(':') {
+            Some((n, v)) if n == "box-shadow" || n == "-webkit-box-shadow" => {
+                let imp = if v.ends_with("!important") { "!important" } else { "" };
+                format!("{}:{}{}", n, no_inset(v.trim_end_matches("!important")), imp)
+            }
+            _ => d.to_string(),
+        }).collect::<Vec<_>>().join(";")
+    } else { body.to_string() };
     // display:contents is unknown to WebKit 534 (the element stays a block: Apple's
     // desktop menu stacked its links in a column). The rule gets a marker dom.js reads,
     // -webkit-marquee-style:alternate (it only acts on overflow:-webkit-marquee
@@ -1459,6 +1473,14 @@ fn fix_block(sel: &str, body: &str) -> String {
             None => body.to_string(),
         }
     } else { body.to_string() };
+    // flex-basis has no 2009 equivalent and getComputedStyle doesn't report it, so the
+    // basis travels as -webkit-marquee-increment (inert outside marquees; its default,
+    // 6px = medium, stands for auto). dom.js reads it to decide whether a wrapping row's
+    // items fit on one line (Primer's ContentWrapper: flex:1 1 0 next to the sidebar).
+    let body = &match flex_basis(body) {
+        Some((b, imp)) => format!("{};-webkit-marquee-increment:{}{}", body, b, imp),
+        None => body.to_string(),
+    };
     // the wrapping declaration, if any: flex-wrap:wrap|wrap-reverse, or a flex-flow with wrap
     let wrap = split_decls(body).into_iter().map(|d| d.trim()).find(|d| {
         let (n, v) = match d.split_once(':') { Some(x) => x, None => return false };
@@ -1470,10 +1492,52 @@ fn fix_block(sel: &str, body: &str) -> String {
         .filter(|d| { let d = d.trim(); !(d == "display:-webkit-box" || d == "display:-webkit-inline-box"
             // container properties go; the element's own as an item of its parent stay
             // (GitHub's tab list: flex-grow:1 with wrap shrank to 706px and hid Insights)
-            || (d.starts_with("-webkit-box-") && !d.starts_with("-webkit-box-flex") && !d.starts_with("-webkit-box-ordinal-group"))) })
+            // orient stays: inert on the block this becomes, and it tells dom.js a
+            // column apart from a row
+            || (d.starts_with("-webkit-box-") && !d.starts_with("-webkit-box-flex") && !d.starts_with("-webkit-box-ordinal-group")
+                && !d.starts_with("-webkit-box-orient"))) })
         .collect();
     v.push(marker);
     v.join(";")
+}
+
+/// A box-shadow value without its inset layers (`none` when nothing is left).
+fn no_inset(v: &str) -> String {
+    let keep: Vec<&str> = split_top(v).into_iter().map(|l| l.trim())
+        .filter(|l| !l.split_whitespace().any(|w| w == "inset")).collect();
+    if keep.is_empty() { "none".to_string() } else { keep.join(",") }
+}
+
+/// The flex-basis a block sets (last `flex-basis` or `flex` shorthand), as the marker
+/// value: a px or % length, `0px`, or `medium` for auto/content. None when unset or
+/// not a plain length (calc() is folded before this runs).
+fn flex_basis(body: &str) -> Option<(String, &'static str)> {
+    let d = split_decls(body).into_iter().map(|d| d.trim())
+        .filter(|d| d.starts_with("flex:") || d.starts_with("flex-basis:")).last()?;
+    let imp = if d.ends_with("!important") { "!important" } else { "" };
+    let (n, v) = d.trim_end_matches("!important").split_once(':')?;
+    let toks: Vec<&str> = v.split_whitespace().collect();
+    let is_num = |t: &str| t.parse::<f64>().is_ok();
+    let basis = if n == "flex-basis" {
+        *toks.first()?
+    } else {
+        match toks.as_slice() {
+            [t] if *t == "none" || *t == "auto" || *t == "initial" => "auto",
+            [t] if is_num(t) => "0",
+            [t] => t,
+            [a, b] if is_num(a) && is_num(b) => "0",
+            [_, b] => b,
+            [_, _, c] => c,
+            _ => return None,
+        }
+    };
+    let out = match basis {
+        "auto" | "content" => "medium".to_string(),
+        "0" | "0%" => "0px".to_string(),
+        b if (b.ends_with("px") || b.ends_with('%')) && b.trim_end_matches(|c| c == 'p' || c == 'x' || c == '%').parse::<f64>().is_ok() => b.to_string(),
+        _ => return None,
+    };
+    Some((out, imp))
 }
 
 fn split_decls(body: &str) -> Vec<&str> {

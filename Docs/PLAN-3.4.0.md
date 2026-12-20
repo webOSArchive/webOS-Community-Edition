@@ -331,6 +331,29 @@ About pane's width only matters once the wrap pass honours flex-basis (next).
 Heartbeat probes on GitHub die after ~15 s in about half the loads with the committed
 polyfill too (BrowserServer idle, timers stop): not from this work, not yet understood.
 
+**Flex-basis (2026-12-19, night): the About pane sits beside the README.** csslower
+copies a flex basis into `-webkit-marquee-increment` (a marker getComputedStyle
+reports) and keeps `-webkit-box-orient` on wrapping rules; dom.js lays a wrapping row
+that fits out with floats (rigid children at their own width, growing ones at basis +
+share). Lessons from d3a223af:
+- A horizontal `-webkit-box` is a dead end for this: turning Primer's PageLayout row
+  (or one of its 0-wide hidden copies) into one with a flexible width:100% child made
+  534's box layout run for minutes; a forced layout never returned.
+- Measuring a growing child at width 0 first was also too slow (README-sized content
+  laid out 0 px wide); the growing ones float only once their width is known.
+- The layer-3 resolver now runs at DOMContentLoaded/load directly, not on a timer
+  (GitHub's timers fire late or never during a load), so the pane width is there
+  when the layout pass measures.
+- **WebKit 534 bug, inset shadows:** a rounded box with an inset box-shadow also
+  paints an opaque copy of itself ~2× its width to the right (reproduced on a plain
+  local page; square corners are fine). GitHub's file search box always did this, off
+  the right edge until the row got narrower. csslower and the layer-3 writer drop
+  inset layers.
+- Checked against the committed polyfill: apple.com's iPhone heading over the nav
+  (second screen) and the org page's "Loading…" are pre-existing. The timer stall is
+  still not understood (debug-only shim hooks log `suspend/resumeActiveDOMObjects`;
+  never called).
+
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were

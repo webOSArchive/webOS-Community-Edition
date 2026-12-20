@@ -656,8 +656,7 @@ static std::string ctx_text(const CssCtx& cx, const std::string& src) {
 }
 
 static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, int line, void* map) {
-    if (css_depth || !str || !str->impl || !str->impl->length || switched_off()
-        || exists(std::string(home_dir) + "/cssoff")) {
+    if (css_depth || !str || !str->impl || !str->impl->length || switched_off()) {
         orig_parse_sheet(parser, sheet, str, line, map);
         return;
     }
@@ -671,6 +670,10 @@ static void hook_parse_sheet(void* parser, void* sheet, const WTFString* str, in
         size_t e = t.rfind("*/");
         if (e != std::string::npos) t.resize(e);
         logf("%s", t.c_str());
+        orig_parse_sheet(parser, sheet, str, line, map);
+        return;
+    }
+    if (exists(std::string(home_dir) + "/cssoff")) {   // after the log channel: A/B tests still report
         orig_parse_sheet(parser, sheet, str, line, map);
         return;
     }
@@ -911,6 +914,20 @@ static void install_viewport_hooks() {
                                                   0xe92d47f0, 0xe1a00001, "debug: eslog titles");
 }
 
+// debug only: who suspends a document's timers and other active DOM objects
+// (GitHub loads lost every timer set before ~15 s: suspended, never resumed)
+typedef void (*CtxFn)(void* ctx);
+static CtxFn orig_suspend_ado, orig_resume_ado;
+static unsigned long wk_base;
+static void hook_suspend_ado(void* ctx) {
+    logf("suspendActiveDOMObjects ctx %p from +%lx", ctx, (unsigned long)__builtin_return_address(0) - wk_base);
+    orig_suspend_ado(ctx);
+}
+static void hook_resume_ado(void* ctx) {
+    logf("resumeActiveDOMObjects ctx %p from +%lx", ctx, (unsigned long)__builtin_return_address(0) - wk_base);
+    orig_resume_ado(ctx);
+}
+
 static void install_css_hook() {
     FILE* f = fopen("/proc/self/maps", "r");
     if (!f) return;
@@ -964,6 +981,14 @@ static void install_css_hook() {
         orig_did_clear = (DidClearFn)patch_entry((unsigned*)(base + OFF_DIDCLEAR), (void*)hook_did_clear,
                                                  0xe92d4070, 0xe1a04000, "page-start polyfills");
     else logf("page-start polyfills: executeScript not the expected build, not hooking");
+    if (debug_on) {
+        wk_base = base;
+        // push {r4, r5, r6, lr}; ldrb r3, [r0, #93]
+        orig_suspend_ado = (CtxFn)patch_entry((unsigned*)(base + 0x10488c), (void*)hook_suspend_ado,
+                                              0xe92d4070, 0xe5d0305d, "debug: suspendActiveDOMObjects");
+        orig_resume_ado = (CtxFn)patch_entry((unsigned*)(base + 0x104a3c), (void*)hook_resume_ado,
+                                             0xe92d4070, 0xe5d0305d, "debug: resumeActiveDOMObjects");
+    }
 }
 
 __attribute__((constructor)) static void esl_ctor() {
