@@ -3768,6 +3768,79 @@ def main():
         '\t\turl: "https://lite.duckduckgo.com/lite/?q={$query}",\n'
         '\t\ticon: "list-icon-duckduckgo.png"',
         "browser URLSearch.js google fallback", count=1)
+    # address-bar suggestions: stock lists bookmarks, then the 50 newest history
+    # matches, newest first, with no ranking: typing "webosarchive" put a deep
+    # github.com/webOSArchive/... page above webosarchive.org itself. CE fetches more
+    # history, merges it with the bookmarks and ranks by where the text matches (the
+    # start of the host, then a label in it, then anywhere in the host, then path or
+    # title), bookmarks before history, short URLs before deep ones, then recency.
+    # Fragment-only variants collapse into one, and a site seen only through deep
+    # pages also gets its bare origin as a suggestion.
+    js = sure_replace(js,
+        '\tgotBookmarksData: function(inSender, inResponse) {\n'
+        '\t\tthis._searchResults = inResponse.results;\n'
+        '\t\tif (this._searchResults.length >= this.maxSearchResults) {\n'
+        '\t\t\tthis.finishShowSearchResults();\n'
+        '\t\t} else {\n'
+        '\t\t\tthis.fetchSearchResults("historyService", {orderBy:"date", limit:50});\n'
+        '\t\t}\n'
+        '\t},\n'
+        '\tgotHistoryData: function(inSender, inResponse) {\n'
+        '\t\tthis._searchResults = this._searchResults.concat(inResponse.results);\n',
+        '\tgotBookmarksData: function(inSender, inResponse) {\n'
+        '\t\t// CE: history is always asked too; both lists are ranked together\n'
+        '\t\tthis._bookmarkResults = this._searchResults = inResponse.results || [];\n'
+        '\t\tthis.fetchSearchResults("historyService", {orderBy:"date", limit:200});\n'
+        '\t},\n'
+        '\trankResults: function(inBookmarks, inHistory) {\n'
+        '\t\tvar q = String(this._value || "").toLowerCase().replace(/^\\s+|\\s+$/g, "")\n'
+        '\t\t\t.replace(/^[a-z]+:\\/\\//, "").replace(/^www\\./, "");\n'
+        '\t\tvar hostq = q && !/\\s/.test(q), pathq = q.indexOf("/") >= 0, seen = {}, roots = {}, out = [];\n'
+        '\t\tvar add = function(item, bm) {\n'
+        '\t\t\tif (!item || !item.url) { return; }\n'
+        '\t\t\tvar u = String(item.url), key = u.replace(/#.*$/, "").replace(/\\/$/, "").toLowerCase();\n'
+        '\t\t\tif (seen[key]) {\n'
+        '\t\t\t\t// an older visit without the #fragment: show that one\n'
+        '\t\t\t\tvar o = seen[key];\n'
+        '\t\t\t\tif (!bm && o.bm && u.indexOf("#") < 0 && String(o.item.url).indexOf("#") >= 0) { o.item = item; o.depth--; }\n'
+        '\t\t\t\treturn;\n'
+        '\t\t\t}\n'
+        '\t\t\tvar m = /^([a-z]+:\\/\\/)([^\\/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$/i.exec(u) || [];\n'
+        '\t\t\tvar host = (m[2] || "").toLowerCase().replace(/^www\\./, "");\n'
+        '\t\t\tvar path = (m[3] || "").replace(/\\/+$/, "");\n'
+        '\t\t\t// a typed path (webosarchive/webos) is matched against host + path\n'
+        '\t\t\tvar t = pathq ? host + path.toLowerCase() : host, tier = 3;\n'
+        '\t\t\tif (hostq && t) {\n'
+        '\t\t\t\tif (t.indexOf(q) === 0) { tier = 0; }\n'
+        '\t\t\t\telse if (t.indexOf("." + q) >= 0 || t.indexOf("-" + q) >= 0 || (pathq && t.indexOf("/" + q) >= 0)) { tier = 1; }\n'
+        '\t\t\t\telse if (t.indexOf(q) >= 0) { tier = 2; }\n'
+        '\t\t\t}\n'
+        '\t\t\tvar depth = (path ? path.split("/").length - 1 : 0) + (m[4] ? 1 : 0) + (m[5] ? 1 : 0);\n'
+        '\t\t\tif (depth === 0) { roots[host] = 1; }\n'
+        '\t\t\tout.push(seen[key] = {item: item, tier: tier, bm: bm ? 0 : 1, depth: depth, i: out.length,\n'
+        '\t\t\t\thost: host, origin: (m[1] || "http://") + (m[2] || "") + "/"});\n'
+        '\t\t};\n'
+        '\t\tvar i;\n'
+        '\t\tfor (i = 0; i < inBookmarks.length; i++) { add(inBookmarks[i], true); }\n'
+        '\t\tfor (i = 0; i < inHistory.length; i++) { add(inHistory[i], false); }\n'
+        '\t\t// a host matched only through deep pages: offer the site itself too\n'
+        '\t\tvar n = out.length;\n'
+        '\t\tfor (i = 0; i < n; i++) {\n'
+        '\t\t\tvar r = out[i];\n'
+        '\t\t\tif (r.tier < 2 && !pathq && !roots[r.host]) {\n'
+        '\t\t\t\troots[r.host] = 1;\n'
+        '\t\t\t\tadd({url: r.origin, title: r.origin.replace(/^[a-z]+:\\/\\//i, "").replace(/\\/$/, "")}, false);\n'
+        '\t\t\t\tout[out.length - 1].i = r.i - 0.5;\n'
+        '\t\t\t}\n'
+        '\t\t}\n'
+        '\t\tout.sort(function(a, b) { return a.tier - b.tier || a.bm - b.bm || a.depth - b.depth || a.i - b.i; });\n'
+        '\t\tvar res = [];\n'
+        '\t\tfor (i = 0; i < out.length && res.length < this.maxSearchResults; i++) { res.push(out[i].item); }\n'
+        '\t\treturn res;\n'
+        '\t},\n'
+        '\tgotHistoryData: function(inSender, inResponse) {\n'
+        '\t\tthis._searchResults = this.rankResults(this._bookmarkResults || [], inResponse.results || []);\n',
+        "browser URLSearch.js suggestion ranking", count=1)
     w(URLS, js, 0o644)
 
     # 15c) Exhibition (dock mode) Time face: CE adds a plain centred time+date

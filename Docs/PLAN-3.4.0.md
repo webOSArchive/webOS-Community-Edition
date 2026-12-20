@@ -363,6 +363,15 @@ definer is now matched by its last compound with its ancestors put in front, and
 rule that already ends in the definer is copied as is. The nav gets Apple's own
 no-blur fallback, rgba(250,250,252,.92) (534 has no backdrop-filter).
 
+**Address-bar suggestions (2026-12-20, bake.py):** stock URLSearch.js lists bookmarks,
+then the 50 newest history matches newest first, so "webosarchive" offered deep
+github.com/webOSArchive/... pages before webosarchive.org. CE fetches 200, merges them
+with the bookmarks and ranks by where the text matches (host start, a label in the
+host, anywhere in the host, then path/title; a typed path matches host+path),
+bookmarks first, shallow URLs before deep ones, then recency. #fragment variants
+collapse to the clean URL, and a host seen only through deep pages also gets its
+origin. Tried on d3a223af (the device copy, original in cryptofs/eslower/URLSearch.js.orig).
+
 **Next steps:** (1) ~~fix A~~ done; ~~the run-everywhere hook~~ done (GitHub repo
 pages still to check); (2) the measuring pass on apple.com and homedepot.com to find their overflow; (3) a fix B
 prototype in the shim; (4) the 16-site A/B. The measuring page and the YAP decoder were
